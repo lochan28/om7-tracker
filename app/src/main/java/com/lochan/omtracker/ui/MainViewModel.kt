@@ -494,7 +494,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             tracker.tapAt(nx, ny)
             _ui.update { it.copy(tracking = true) }
         } else {
-            previewRef?.get()?.let { engine.focusAt(it, viewX, viewY, lock = false) }
+            engine.tapFocus(nx, ny, previewRef?.get(), viewX, viewY)
         }
     }
 

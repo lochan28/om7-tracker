@@ -201,6 +201,16 @@ private fun PreviewOverlay(vm: MainViewModel, ui: MainViewModel.UiState, target:
         val adjust = ui.adjustFraming
         var sel by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
         val view = androidx.compose.ui.platform.LocalView.current
+        // Tap-to-focus ring: where, and a counter so tapping the same spot again replays it.
+        val trackingNow by androidx.compose.runtime.rememberUpdatedState(ui.tracking)
+        var ring by remember { mutableStateOf<Pair<Offset, Int>?>(null) }
+        val ringAnim = remember { androidx.compose.animation.core.Animatable(1f) }
+        LaunchedEffect(ring) {
+            if (ring != null) {
+                ringAnim.snapTo(0f)
+                ringAnim.animateTo(1f, androidx.compose.animation.core.tween(1000, easing = androidx.compose.animation.core.LinearEasing))
+            }
+        }
         Canvas(
             Modifier
                 .fillMaxSize()
@@ -255,7 +265,12 @@ private fun PreviewOverlay(vm: MainViewModel, ui: MainViewModel.UiState, target:
                         }
                     } else {
                         detectTapGestures(
-                            onTap = { o -> mapper.toFrame(o)?.let { vm.onPreviewTap(it.x, it.y, o.x, o.y) } },
+                            onTap = { o ->
+                                mapper.toFrame(o)?.let {
+                                    vm.onPreviewTap(it.x, it.y, o.x, o.y)
+                                    if (!trackingNow) { ring = o to ((ring?.second ?: 0) + 1); Feel.tick(view) }
+                                }
+                            },
                             onLongPress = { o -> mapper.toFrame(o)?.let { vm.onPreviewLongPress(it.x, it.y) } },
                         )
                     }
@@ -263,6 +278,16 @@ private fun PreviewOverlay(vm: MainViewModel, ui: MainViewModel.UiState, target:
         ) {
             val r = mapper.rect
             val thin = 1.dp.toPx()
+            ring?.let { (c, _) ->
+                val p = ringAnim.value
+                if (p < 1f) {
+                    val pop = 1.35f - 0.35f * minOf(p / 0.2f, 1f)
+                    val a = if (p < 0.6f) 1f else 1f - (p - 0.6f) / 0.4f
+                    val rad = 34.dp.toPx() * pop
+                    drawCircle(Color.White.copy(alpha = a), rad, c, style = Stroke(2.dp.toPx()))
+                    drawCircle(Accent.copy(alpha = a), 3.dp.toPx(), c)
+                }
+            }
             sel?.let { b ->
                 drawRect(Accent.copy(alpha = 0.18f), b.topLeft, b.size)
                 drawRect(Accent, b.topLeft, b.size, style = Stroke(2.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(14f, 10f))))

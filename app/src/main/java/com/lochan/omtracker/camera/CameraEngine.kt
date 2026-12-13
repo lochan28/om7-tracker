@@ -488,6 +488,24 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
     }
 
     @Volatile private var subjectRegion: NRect? = null
+    @Volatile private var tapRegion: NRect? = null
+    private val tapHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val tapClear = Runnable { tapRegion = null; pushOptions() }
+
+    /**
+     * Tap to focus. On the main camera, CameraX's own focus-and-meter. On a directly opened lens (selfie, extra
+     * lenses, HEVC), autofocus and exposure are pointed at the tapped spot for a few seconds, then go back to the
+     * subject or the camera's own choice. [nx],[ny] are upright frame coordinates (0-1); [vx],[vy] view pixels.
+     */
+    fun tapFocus(nx: Float, ny: Float, previewView: PreviewView?, vx: Float, vy: Float) {
+        if (direct != null) {
+            val h = 0.07f
+            tapRegion = NRect((nx - h).coerceAtLeast(0f), (ny - h).coerceAtLeast(0f), (nx + h).coerceAtMost(1f), (ny + h).coerceAtMost(1f))
+            tapHandler.removeCallbacks(tapClear)
+            tapHandler.postDelayed(tapClear, 4000)
+            pushOptions()
+        } else if (previewView != null) focusAt(previewView, vx, vy, lock = false)
+    }
 
     /**
      * Points continuous autofocus and auto-exposure at [r] (upright tracker-image coordinates), or back to the
@@ -523,7 +541,7 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
         }
         if (m.awbMode != CaptureRequest.CONTROL_AWB_MODE_AUTO) b.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, m.awbMode)
         if (effect != 0) b.setCaptureRequestOption(CaptureRequest.CONTROL_EFFECT_MODE, effect)
-        subjectRegion?.let { r ->
+        (tapRegion ?: subjectRegion)?.let { r ->
             val c2 = Camera2CameraInfo.from(cam.cameraInfo)
             val reg = sensorRegion(c2, r)
             if (reg != null) {
@@ -887,7 +905,7 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
         b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, state.value.evIndex)
         // Focus and exposure follow the tracked subject, as on the main camera path.
         val d = direct ?: return
-        subjectRegion?.let { r ->
+        (tapRegion ?: subjectRegion)?.let { r ->
             val active = d.chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return@let
             val reg = sensorRegion(active, r) ?: return@let
             if (m.focusDiopters == null && (d.chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) > 0) b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(reg))
