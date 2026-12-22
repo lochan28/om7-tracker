@@ -148,6 +148,7 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
 
     fun bind(owner: LifecycleOwner, previewView: PreviewView, mode: CaptureMode, lensFacing: Int, lensKey: String? = null) {
         lastBind = { bind(owner, previewView, mode, lensFacing, lensKey) }
+        processor.cutInput()
         hookLifecycle(owner)
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({

@@ -94,10 +94,11 @@ class SubjectTracker(private val context: Context, private val settings: Setting
     private class Job(
         val tNs: Long, val head: FloatArray, val thX: Float, val thY: Float, val w: Int, val h: Int,
         val objects: Boolean, val faces: Boolean, val crops: List<Crop>, val poseBox: NRect?,
-        val gestures: Boolean, val tap: FloatArray?, val palm: FloatArray?, val bodyPrint: Boolean,
+        val gestures: Boolean, val tap: FloatArray?, val palm: FloatArray?, val bodyPrint: Boolean, val epoch: Int,
     )
     private class Result(val job: Job, val objects: List<Det>?, val faces: List<Det>?, val prints: List<Pair<Crop, Fingerprint>>, val head: FloatArray?)
 
+    private var cameraEpoch = 0 // goes up with each front/back switch
     private var nano: NanoTracker? = null
     private var nanoTried = false
     private var kind = Kind.PERSON
@@ -222,6 +223,7 @@ class SubjectTracker(private val context: Context, private val settings: Setting
         handleRequests(cfg)
         while (true) {
             val r = results.poll() ?: break
+            if (r.job.epoch != cameraEpoch) continue // found on the other camera's picture, before the switch
             statsResults++
             try { onResult(r, cfg) } catch (t: Throwable) { AppLog.e(TAG, "Using detector results failed", t) }
         }
@@ -248,6 +250,7 @@ class SubjectTracker(private val context: Context, private val settings: Setting
         }
         if (cameraChanged) {
             cameraChanged = false
+            cameraEpoch++
             if (status != TrackStatus.IDLE) {
                 resetSubject()
                 startSearch(cfg)
@@ -766,7 +769,7 @@ class SubjectTracker(private val context: Context, private val settings: Setting
         Canvas(wb).drawBitmap(bmp, 0f, 0f, null)
         val job = Job(
             tNs, head, thX, thY, bmp.width, bmp.height, objects, faces, crops, poseBox,
-            dueGestures, tap, palm, kind == Kind.PERSON,
+            dueGestures, tap, palm, kind == Kind.PERSON, cameraEpoch,
         )
         workerBusy = true
         worker.execute { runJob(job, wb) }

@@ -39,8 +39,19 @@ class FrameProcessor : SurfaceProcessor {
     private var previewProgram: OesProgram? = null
     private var uprightProgram: UprightProgram? = null
 
-    private class Input(val texture: Int, val surfaceTexture: SurfaceTexture, val surface: Surface, val size: Size)
+    private class Input(val texture: Int, val surfaceTexture: SurfaceTexture, val surface: Surface, val size: Size, val gen: Int)
     private var input: Input? = null
+
+    /** Which camera binding frames belong to; see [cutInput]. */
+    @Volatile private var inputGen = 0
+
+    /**
+     * Call before switching camera, and before changing [uprightRotation] or [mirrorPreview] for the new one. The
+     * old camera keeps sending frames for a moment while it closes; drawn with the new camera's rotation they come
+     * out upside down (the front and back sensors are mounted opposite ways). After this they're ignored, so the
+     * last good picture stays on screen until the new camera's first frame.
+     */
+    fun cutInput() { inputGen++ } // only ever called on the main thread
     private val outputs = LinkedHashMap<SurfaceOutput, EGLSurface>()
     private val texMatrix = FloatArray(16)
     private val outMatrix = FloatArray(16)
@@ -109,7 +120,7 @@ class FrameProcessor : SurfaceProcessor {
         val st = SurfaceTexture(tex)
         st.setDefaultBufferSize(size.width, size.height)
         val surface = Surface(st)
-        val inp = Input(tex, st, surface, size)
+        val inp = Input(tex, st, surface, size, inputGen)
         input = inp
         inputSize = size
         st.setOnFrameAvailableListener({ onFrame(inp) }, handler)
@@ -157,31 +168,31 @@ class FrameProcessor : SurfaceProcessor {
         if (posted && android.os.Looper.myLooper() != handler.looper) done.await(1, java.util.concurrent.TimeUnit.SECONDS)
     }
 
-    private fun drawStream(e: EglCore, inp: Input) {
+    private fun drawStream(e: EglCore, inp: Input, rot: Int) {
         val win = streamWin ?: return
         if (streamEs == EGL14.EGL_NO_SURFACE) streamEs = e.createWindowSurface(win)
-        drawUpright(e, inp, streamEs, streamW, streamH)
+        drawUpright(e, inp, streamEs, streamW, streamH, rot)
     }
 
-    private fun drawDirect(e: EglCore, inp: Input) {
+    private fun drawDirect(e: EglCore, inp: Input, rot: Int, mirror: Boolean) {
         val win = directWin ?: return
         if (directEs == EGL14.EGL_NO_SURFACE) directEs = e.createWindowSurface(win)
-        drawUpright(e, inp, directEs, directW, directH, mirrorPreview)
+        drawUpright(e, inp, directEs, directW, directH, rot, mirror)
     }
 
     /** The whole upright picture without stretching: fit inside [w]×[h], centred, black bars. */
-    private fun drawUpright(e: EglCore, inp: Input, es: EGLSurface, directW: Int, directH: Int, mirror: Boolean = false) {
+    private fun drawUpright(e: EglCore, inp: Input, es: EGLSurface, directW: Int, directH: Int, rot: Int, mirror: Boolean = false) {
         e.makeCurrent(es)
         val sz = inp.size
-        val uw = (if (uprightRotation % 180 == 90) sz.height else sz.width).toFloat()
-        val uh = (if (uprightRotation % 180 == 90) sz.width else sz.height).toFloat()
+        val uw = (if (rot % 180 == 90) sz.height else sz.width).toFloat()
+        val uh = (if (rot % 180 == 90) sz.width else sz.height).toFloat()
         val k = minOf(directW / uw, directH / uh)
         val vw = (uw * k).toInt()
         val vh = (uh * k).toInt()
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         GLES20.glViewport((directW - vw) / 2, (directH - vh) / 2, vw, vh)
-        val m = TexMath.uprightToTexInput(uprightRotation, texMatrix)
+        val m = TexMath.uprightToTexInput(rot, texMatrix)
         uprightProgram?.draw(inp.texture, texMatrix, if (mirror) TexMath.mul3(m, MIRROR_X) else m, flipY = false)
         e.swap(es)
     }
@@ -199,7 +210,7 @@ class FrameProcessor : SurfaceProcessor {
         val st = SurfaceTexture(tex)
         st.setDefaultBufferSize(size.width, size.height)
         val surface = Surface(st)
-        val inp = Input(tex, st, surface, size)
+        val inp = Input(tex, st, surface, size, inputGen)
         input?.surfaceTexture?.setOnFrameAvailableListener(null)
         input = inp
         inputSize = size
@@ -238,6 +249,10 @@ class FrameProcessor : SurfaceProcessor {
         if (released || input !== inp) return
         e.makeCurrent(pbuffer)
         try { inp.surfaceTexture.updateTexImage() } catch (t: Throwable) { return }
+        // Read these first, then check: if the camera was switched before we read them, the frame is skipped.
+        val rot = uprightRotation
+        val mirror = mirrorPreview
+        if (inp.gen != inputGen) return
         inp.surfaceTexture.getTransformMatrix(texMatrix)
         val ts = inp.surfaceTexture.timestamp
         frameCount++
@@ -262,15 +277,15 @@ class FrameProcessor : SurfaceProcessor {
         }
 
         if (directWin != null && outputs.isEmpty()) {
-            try { drawDirect(e, inp) } catch (t: Throwable) { AppLog.w("GL", "Lens preview failed", t); directWin = null }
+            try { drawDirect(e, inp, rot, mirror) } catch (t: Throwable) { AppLog.w("GL", "Lens preview failed", t); directWin = null }
         }
         // Live view at 24 fps (every 5th camera frame skipped) and only while someone watches.
         if (streamWin != null && streamActive && (streamCount++ % 5L) != 4L) {
-            try { drawStream(e, inp) } catch (t: Throwable) { AppLog.w("GL", "Live view frame failed", t); streamWin = null }
+            try { drawStream(e, inp, rot) } catch (t: Throwable) { AppLog.w("GL", "Live view frame failed", t); streamWin = null }
         }
         val sink = analysisSink
         if (sink != null && !sink.isBusy()) {
-            try { renderAnalysis(e, inp, sink, ts) } catch (t: Throwable) { AppLog.w("GL", "Analysis frame failed", t) }
+            try { renderAnalysis(e, inp, sink, ts, rot) } catch (t: Throwable) { AppLog.w("GL", "Analysis frame failed", t) }
         }
         lapse?.let { l ->
             try { renderLapse(e, inp, l, ts) } catch (t: Throwable) { AppLog.w("GL", "Timelapse frame failed", t) }
@@ -289,8 +304,7 @@ class FrameProcessor : SurfaceProcessor {
         return if (rotation % 180 == 90) Size(eh, ew) else Size(ew, eh)
     }
 
-    private fun renderAnalysis(e: EglCore, inp: Input, sink: AnalysisSink, ts: Long) {
-        val rot = uprightRotation
+    private fun renderAnalysis(e: EglCore, inp: Input, sink: AnalysisSink, ts: Long, rot: Int) {
         val s = uprightSize(inp.size, rot, analysisLongSide)
         ensureFbo(s.width, s.height)
         e.makeCurrent(pbuffer)
