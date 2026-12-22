@@ -101,7 +101,7 @@ class FrameProcessor : SurfaceProcessor {
     private var directW = 0
     private var directH = 0
 
-    /** Selfie: show the on-screen preview as a mirror, as phone cameras do (recordings stay unmirrored). */
+    /** Selfie: show the on-screen preview and the live view as a mirror, as phone cameras do (recordings stay unmirrored). */
     @Volatile var mirrorPreview = false
 
     /**
@@ -189,10 +189,10 @@ class FrameProcessor : SurfaceProcessor {
         if (posted && android.os.Looper.myLooper() != handler.looper) done.await(1, java.util.concurrent.TimeUnit.SECONDS)
     }
 
-    private fun drawStream(e: EglCore, inp: Input, rot: Int) {
+    private fun drawStream(e: EglCore, inp: Input, rot: Int, mirror: Boolean) {
         val win = streamWin ?: return
         if (streamEs == EGL14.EGL_NO_SURFACE) streamEs = e.createWindowSurface(win)
-        drawUpright(e, inp, streamEs, streamW, streamH, rot)
+        drawUpright(e, inp, streamEs, streamW, streamH, rot, mirror)
     }
 
     private fun drawDirect(e: EglCore, inp: Input, rot: Int, mirror: Boolean) {
@@ -304,7 +304,7 @@ class FrameProcessor : SurfaceProcessor {
         }
         // Live view at 24 fps (every 5th camera frame skipped) and only while someone watches.
         if (streamWin != null && streamActive && (streamCount++ % 5L) != 4L) {
-            try { drawStream(e, inp, rot) } catch (t: Throwable) { AppLog.w("GL", "Live view frame failed", t); streamWin = null }
+            try { drawStream(e, inp, rot, mirror) } catch (t: Throwable) { AppLog.w("GL", "Live view frame failed", t); streamWin = null }
         }
         val sink = analysisSink
         if (sink != null && !sink.isBusy()) {

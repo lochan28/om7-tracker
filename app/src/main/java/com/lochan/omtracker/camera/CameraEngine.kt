@@ -179,6 +179,7 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
         if (recording != null || lapseEncoder != null) stopRecording()
         this.mode = mode
         this.lensFacing = lensFacing
+        processor.mirrorPreview = lensFacing == CameraSelector.LENS_FACING_FRONT
         zoomLive?.removeObserver(zoomObserver)
         p.unbindAll()
         direct?.close()

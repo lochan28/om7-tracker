@@ -129,7 +129,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var lastNudge: Pair<Float, Float>? = null
 
     /** Wi-Fi live view: a page any browser on the same Wi-Fi/hotspot can open, with remote buttons. */
-    val liveView = com.lochan.omtracker.stream.LiveView(app, engine.processor, { x, y -> setJoystick(x, y, mirrored = false) }) { cmd ->
+    val liveView = com.lochan.omtracker.stream.LiveView(app, engine.processor, { x, y -> setJoystick(x, y) }) { cmd ->
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             AppLog.i("LiveView", "Remote: $cmd")
             when (cmd) {
@@ -533,11 +533,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------------------------------------------------------- gimbal
 
     /**
-     * [mirrored]: the stick sits over a mirrored picture (the phone's own selfie preview), so left/right is
-     * flipped to match what you see. The web page shows the true, unmirrored picture: no flip there.
+     * With the selfie camera, the picture is a mirror image both here and on the live view page, so left/right is
+     * flipped to match what you see.
      */
-    fun setJoystick(x: Float, y: Float, mirrored: Boolean = true) {
-        val flip = mirrored && _ui.value.lensFacing == CameraSelector.LENS_FACING_FRONT
+    fun setJoystick(x: Float, y: Float) {
+        val flip = _ui.value.lensFacing == CameraSelector.LENS_FACING_FRONT
         val fx = if (flip) -x else x
         if (_ui.value.tracking && tracker.state.value.status != TrackStatus.IDLE) {
             framingJoyX = fx
