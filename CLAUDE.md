@@ -67,6 +67,8 @@ below the status bar (`topSafe()`: its icons show for ~5 s at launch and when re
 Hyperlapse and Motionlapse inside Timelapse, options for pano and timelapses above the shutter, Move and Centre next to the zoom while tracking,
 corner brackets around the subject, gallery filter and days. Removed on purpose: Lens button, colour effects, teleprompter, histogram,
 the old-detector switch. Blue (`Accent`) means on or following; red is only recording.
+After 0.14.0: when a connection try gets no answer, `GimbalLink` searches for the gimbal and connects when it shows up, and says so if it can't be seen. The drop
+in the 0.14.0 check (status 8 after 17 s) was most likely the gimbal being folded or switched off: its status had flag 0x80. The 2M Bluetooth mode isn't the cause (7 min fine on it).
 Wanted by the owner: the gimbal's red recording light, which DJI Mimo turns on. The command isn't in any public notes; it needs a Bluetooth log of Mimo
 starting a recording, and the owner's OK before any new command is added to `GimbalCmd.check`.
 

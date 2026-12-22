@@ -51,6 +51,7 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
         private const val RESUME_TIMEOUT_MS = 5_000L
         /** Long tries with short breaks: the gimbal is only listening now and then after a connection ends. */
         private const val CONNECT_TIMEOUT_MS = 25_000L
+        private const val SEARCH_MS = 12_000L
         private const val RECHECK_MS = 2_500L
         val SERVICE: UUID = uuid16(0xFFF0)
         val NOTIFY: UUID = uuid16(0xFFF4)
@@ -90,6 +91,8 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
     private var scanning = false
     private var paused = false
     private var hushing = false
+    private var failures = 0 // connection tries in a row that timed out
+    private var misses = 0   // searches in a row that didn't see the gimbal
 
     val isReady: Boolean get() = _info.value.state == State.READY
     val bluetoothOn: Boolean get() = adapter?.isEnabled == true
@@ -158,6 +161,8 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
             wanted = address
             paused = false
             reconnectDelayMs = 1000
+            failures = 0
+            misses = 0
             connectInternal(address)
         }
     }
@@ -179,6 +184,8 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
             if (!paused) return@post
             paused = false
             reconnectDelayMs = 1000
+            failures = 0
+            misses = 0
             val g = gatt
             if (g == null) {
                 wanted?.let { AppLog.i(TAG, "App back: reconnecting"); connectInternal(it) }
@@ -197,6 +204,7 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
         handler.removeCallbacks(reconnectRunnable)
         handler.removeCallbacks(connectTimeout)
         handler.removeCallbacks(recheckRunnable)
+        endSearch()
         val g = gatt
         if (g != null && isReady) {
             setState(State.SETTING_UP, null) // nothing is sent from here on
@@ -248,6 +256,7 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
 
     private fun connectInternal(address: String, recheck: Boolean = true) {
         handler.removeCallbacks(recheckRunnable)
+        endSearch()
         val a = adapter
         if (a == null) { setState(State.ERROR, "No Bluetooth adapter"); return }
         if (!a.isEnabled) { setState(State.ERROR, "Bluetooth is off"); scheduleReconnect(); return }
@@ -279,6 +288,7 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
     private val connectTimeout = Runnable {
         val s = _info.value.state
         if (s == State.CONNECTING || s == State.SETTING_UP) {
+            failures++
             AppLog.w(TAG, "Connect timeout")
             closeGatt()
             setState(State.DISCONNECTED, "Timed out. Is DJI Mimo closed and the gimbal on?")
@@ -292,6 +302,7 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
             handler.removeCallbacks(reconnectRunnable)
             handler.removeCallbacks(connectTimeout)
             handler.removeCallbacks(recheckRunnable)
+            endSearch()
             try { gatt?.disconnect() } catch (_: Exception) {}
             closeGatt()
             setState(State.IDLE, if (forget) "Forgotten" else "Disconnected")
@@ -299,7 +310,65 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
         }
     }
 
-    private val reconnectRunnable = Runnable { wanted?.let { connectInternal(it) } }
+    private val reconnectRunnable = Runnable {
+        // After a try that got no answer, look for the gimbal first: it connects the moment it shows up, and if it
+        // doesn't, we can say so. Every third miss tries to connect anyway, in case the search is what fails.
+        wanted?.let { if (failures > 0 && misses % 3 != 2) search(it) else { misses++; connectInternal(it) } }
+    }
+
+    // ---- looking for the gimbal we know
+    private var searchFor: String? = null
+
+    private val searchCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            handler.post {
+                val a = searchFor
+                if (a == null || result.device.address != a) return@post
+                AppLog.i(TAG, "Gimbal seen (signal ${result.rssi} dBm)")
+                misses = 0
+                connectInternal(a) // ends the search
+            }
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            handler.post {
+                val a = searchFor ?: return@post
+                AppLog.w(TAG, "Search failed: $errorCode")
+                connectInternal(a)
+            }
+        }
+    }
+
+    private val searchEnd = Runnable {
+        if (searchFor == null) return@Runnable
+        endSearch()
+        misses++
+        AppLog.i(TAG, "Gimbal not seen in ${SEARCH_MS / 1000} s: off, asleep, or connected to something else")
+        setState(State.DISCONNECTED, "Can't see the gimbal. Is it switched on, and not connected to another phone?")
+        scheduleReconnect()
+    }
+
+    private fun search(address: String) {
+        endSearch()
+        val scanner = adapter?.bluetoothLeScanner
+        try {
+            if (scanner == null) throw IllegalStateException("Bluetooth is off")
+            scanner.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), searchCallback)
+            searchFor = address
+            handler.postDelayed(searchEnd, SEARCH_MS)
+            AppLog.i(TAG, "Looking for the gimbal")
+        } catch (e: Exception) {
+            AppLog.w(TAG, "Can't search (${e.message}), connecting blind")
+            connectInternal(address)
+        }
+    }
+
+    private fun endSearch() {
+        handler.removeCallbacks(searchEnd)
+        if (searchFor == null) return
+        searchFor = null
+        try { adapter?.bluetoothLeScanner?.stopScan(searchCallback) } catch (_: Exception) {}
+    }
 
     private fun scheduleReconnect() {
         if (wanted == null || paused) return
@@ -381,6 +450,8 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
         if (c == null) {
             handler.removeCallbacks(connectTimeout)
             reconnectDelayMs = 1000
+            failures = 0
+            misses = 0
             setState(State.READY, null)
             AppLog.i(TAG, "Gimbal ready (write=${writeChar?.uuid?.let { short(it) }}, mtu=$mtu)")
             _info.value.address?.let { addr -> onReady?.invoke(addr) }
