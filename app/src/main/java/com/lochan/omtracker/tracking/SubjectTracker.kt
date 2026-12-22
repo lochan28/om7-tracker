@@ -152,6 +152,7 @@ class SubjectTracker(private val context: Context, private val settings: Setting
     private var lastLookNs = 0L
     private var spotSeen: WBox? = null
     private var lastModeNs = 0L
+    private var lastRotation = -1
     private var displayDets: List<Det> = emptyList()
     private var displayDetsNs = 0L
     private var note: String? = null
@@ -205,7 +206,7 @@ class SubjectTracker(private val context: Context, private val settings: Setting
         val tNs = toNanoTime(timestampNs)
         busy = true
         exec.execute {
-            try { process(b, tNs) } catch (t: Throwable) { AppLog.e(TAG, "Tracking step failed", t) } finally { busy = false }
+            try { process(b, tNs, rotation) } catch (t: Throwable) { AppLog.e(TAG, "Tracking step failed", t) } finally { busy = false }
         }
     }
 
@@ -218,7 +219,7 @@ class SubjectTracker(private val context: Context, private val settings: Setting
 
     // ---------------------------------------------------------------- tracker thread
 
-    private fun process(bmp: Bitmap, tNs: Long) {
+    private fun process(bmp: Bitmap, tNs: Long, rotation: Int) {
         val cfg = settings.value
         if (!nanoTried) {
             nanoTried = true
@@ -235,6 +236,19 @@ class SubjectTracker(private val context: Context, private val settings: Setting
         val head = headingAt(tNs)
 
         handleRequests(cfg)
+        if (rotation != lastRotation) {
+            // The phone turned: NanoTrack's last box is in the old picture's shape. Start it again on the subject,
+            // whose world angles still hold, and don't smooth the aim across the turn.
+            if (lastRotation >= 0 && chosen != null) {
+                pendingNanoInit = true
+                leaps = 0
+                glide.reset()
+                fx.reset()
+                fy.reset()
+                AppLog.i(TAG, "Phone turned ($lastRotation° to $rotation°): restarting on #$chosen")
+            }
+            lastRotation = rotation
+        }
         while (true) {
             val r = results.poll() ?: break
             if (r.job.epoch != cameraEpoch) continue // found on the other camera's picture, before the switch

@@ -427,6 +427,21 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
         }
         val base = if (lensFacing == CameraSelector.LENS_FACING_FRONT) (sensorOrientation + deg) % 360 else (sensorOrientation - deg + 360) % 360
         processor.uprightRotation = (base + settings.value.analysisRotationOffset) % 360
+        syncPreviewRotation(force = false)
+    }
+
+    private val previewSync = Runnable { syncPreviewRotation(force = true) }
+
+    /**
+     * Turns the lens preview once the screen surface has its new shape (see [FrameProcessor.previewRotation]). If the
+     * surface never changes shape (split screen), it turns anyway after a moment.
+     */
+    private fun syncPreviewRotation(force: Boolean) {
+        tapHandler.removeCallbacks(previewSync)
+        val shape = directPreview
+        val wide = displayRotation == Surface.ROTATION_90 || displayRotation == Surface.ROTATION_270
+        if (force || shape == null || (shape.second > shape.third) == wide) processor.previewRotation = processor.uprightRotation
+        else tapHandler.postDelayed(previewSync, 500)
     }
 
     /** tan(half of the field of view) along the long side of the frame, at the current zoom. */
@@ -877,6 +892,7 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
         d.tanHalfLong?.let { tanHalfLongBase = it }
         zoomRatio = 1f
         updateUprightRotation()
+        syncPreviewRotation(force = true) // a new camera: never keep the old one's rotation
         processor.mirrorPreview = lens.facing == CameraSelector.LENS_FACING_FRONT
         directPreview?.let { (sf, w, h) -> processor.setDirectPreview(sf, w, h) }
         d.open()
@@ -918,6 +934,7 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
     fun setDirectSurface(surface: Surface?, w: Int, h: Int) {
         directPreview = surface?.let { Triple(it, w, h) }
         processor.setDirectPreview(surface, w, h)
+        syncPreviewRotation(force = false)
     }
 
     /** Zoom shown to the user: the lens's own factor times its digital zoom; range across this side's lenses. */

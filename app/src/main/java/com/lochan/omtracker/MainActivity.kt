@@ -48,6 +48,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Turn with the phone without Android's freeze-and-spin animation, as camera apps do (where it can).
+        window.attributes = window.attributes.apply { rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_SEAMLESS }
         hideSystemBars()
         refreshPermissions()
         if (!hasCamera || !vm.hasBtPermissions()) askPermissions()

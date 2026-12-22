@@ -104,6 +104,27 @@ class FrameProcessor : SurfaceProcessor {
     /** Selfie: show the on-screen preview as a mirror, as phone cameras do (recordings stay unmirrored). */
     @Volatile var mirrorPreview = false
 
+    /**
+     * Rotation for the on-screen lens preview. Separate from [uprightRotation] because the screen surface changes
+     * shape a moment after the phone reports a turn: drawing the turned picture into the old shape would squash it.
+     */
+    @Volatile var previewRotation: Int = 90
+    private var drawnCallback: (() -> Unit)? = null
+
+    /** Runs [done] once the next preview frame is on screen (or after a short wait, if no frames are coming). */
+    fun afterNextPreviewFrame(done: () -> Unit) {
+        var pending: (() -> Unit)? = done
+        val once = { pending?.let { pending = null; it() }; Unit } // GL thread only
+        val posted = handler.post {
+            if (released || input == null || directWin == null) once() else {
+                drawnCallback?.invoke()
+                drawnCallback = once
+                handler.postDelayed({ once() }, 250)
+            }
+        }
+        if (!posted) done()
+    }
+
     fun setDirectPreview(surface: Surface?, w: Int, h: Int) = handler.post {
         if (directEs != EGL14.EGL_NO_SURFACE) { egl?.releaseSurface(directEs); directEs = EGL14.EGL_NO_SURFACE }
         directWin = surface
@@ -178,6 +199,7 @@ class FrameProcessor : SurfaceProcessor {
         val win = directWin ?: return
         if (directEs == EGL14.EGL_NO_SURFACE) directEs = e.createWindowSurface(win)
         drawUpright(e, inp, directEs, directW, directH, rot, mirror)
+        drawnCallback?.let { drawnCallback = null; it() }
     }
 
     /** The whole upright picture without stretching: fit inside [w]×[h], centred, black bars. */
@@ -251,6 +273,7 @@ class FrameProcessor : SurfaceProcessor {
         try { inp.surfaceTexture.updateTexImage() } catch (t: Throwable) { return }
         // Read these first, then check: if the camera was switched before we read them, the frame is skipped.
         val rot = uprightRotation
+        val screenRot = previewRotation
         val mirror = mirrorPreview
         if (inp.gen != inputGen) return
         inp.surfaceTexture.getTransformMatrix(texMatrix)
@@ -277,7 +300,7 @@ class FrameProcessor : SurfaceProcessor {
         }
 
         if (directWin != null && outputs.isEmpty()) {
-            try { drawDirect(e, inp, rot, mirror) } catch (t: Throwable) { AppLog.w("GL", "Lens preview failed", t); directWin = null }
+            try { drawDirect(e, inp, screenRot, mirror) } catch (t: Throwable) { AppLog.w("GL", "Lens preview failed", t); directWin = null }
         }
         // Live view at 24 fps (every 5th camera frame skipped) and only while someone watches.
         if (streamWin != null && streamActive && (streamCount++ % 5L) != 4L) {

@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -120,9 +121,13 @@ fun CameraScreen(vm: MainViewModel, hasCamera: Boolean, onRequestPermissions: ()
             AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
             if (cam.direct) AndroidView(factory = { ctx ->
                 android.view.SurfaceView(ctx).apply {
-                    holder.addCallback(object : android.view.SurfaceHolder.Callback {
+                    holder.addCallback(object : android.view.SurfaceHolder.Callback2 {
                         override fun surfaceCreated(h: android.view.SurfaceHolder) {}
                         override fun surfaceChanged(h: android.view.SurfaceHolder, f: Int, w: Int, hh: Int) = vm.engine.setDirectSurface(h.surface, w, hh)
+                        // When the phone turns, Android keeps the old picture up until we've drawn one in the new shape.
+                        override fun surfaceRedrawNeeded(h: android.view.SurfaceHolder) {}
+                        override fun surfaceRedrawNeededAsync(h: android.view.SurfaceHolder, drawingFinished: Runnable) =
+                            vm.engine.processor.afterNextPreviewFrame { drawingFinished.run() }
                         override fun surfaceDestroyed(h: android.view.SurfaceHolder) = vm.engine.setDirectSurface(null, 0, 0)
                     })
                 }
@@ -146,11 +151,18 @@ fun CameraScreen(vm: MainViewModel, hasCamera: Boolean, onRequestPermissions: ()
             showLive = true
         }
 
-        if (landscape) {
-            LeftControls(vm, ui, cam, Modifier.align(Alignment.CenterStart).padding(start = 12.dp))
-            RightControls(vm, ui, cam, Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { openMedia(context, cam) }
-        } else {
-            PortraitControls(vm, ui, cam, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)) { openMedia(context, cam) }
+        // Turning the phone: the controls for the new shape fade in instead of popping into place.
+        androidx.compose.runtime.key(landscape) {
+            val fade = remember { androidx.compose.animation.core.Animatable(0f) }
+            LaunchedEffect(Unit) { fade.animateTo(1f, androidx.compose.animation.core.tween(260)) }
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }) {
+                if (landscape) {
+                    LeftControls(vm, ui, cam, Modifier.align(Alignment.CenterStart).padding(start = 12.dp))
+                    RightControls(vm, ui, cam, Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { openMedia(context, cam) }
+                } else {
+                    PortraitControls(vm, ui, cam, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)) { openMedia(context, cam) }
+                }
+            }
         }
 
         if (ui.showJoystick) {
