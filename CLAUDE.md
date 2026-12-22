@@ -32,7 +32,7 @@ Repo: github.com/lochan28/om7-tracker. CI builds the APK and publishes it to the
 - In the cloud there's no Android SDK: push and let CI compile. Check with `gh run list`. `gh workflow run` is blocked
   (GraphQL); dispatch with `gh api -X POST repos/lochan28/om7-tracker/actions/workflows/<file>/dispatches -f ref=main`.
 - Kotlin needs `-Xskip-metadata-version-check` (LiteRT 2.3). Bump `versionCode`/`versionName` in app/build.gradle.kts
-  per release (now 0.12.0 / 42).
+  per release (now 0.12.1 / 43).
 - Debug logs: Gimbal Lab, "Copy log". The owner pastes them back; read them before guessing.
 
 ## Phone facts
@@ -41,7 +41,7 @@ Repo: github.com/lochan28/om7-tracker. CI builds the APK and publishes it to the
 - EIS is off on purpose (the tracker and gimbal need the raw view). OIS for photos is on; video OIS not explicit.
 - YOLO runs about 15-18 ms on GPU; tracking 25-30 fps. Keep heat low (ThermalPolicy).
 
-## Status (0.12.0)
+## Status (0.12.1)
 Done: joystick framing, all lenses, HEVC, Glass UI, YOLO on GPU, live view + QR + web joystick, drag-to-select
 tracking, track-by-name (Mirage), lifecycle reopen fix, tap-to-focus (focus ring, all lenses).
 Not yet tested on the phone: Mirage speed, reopen after backgrounding, front-camera joystick direction, tap-to-focus,
@@ -52,7 +52,8 @@ portrait/landscape turn (0.11.1: seamless rotation, preview turns with its surfa
 mirrored with the front camera, web joystick flipped to match (0.11.2). 0.12.0: in-app gallery (`Gallery`,
 `GallerySheet`; reads MediaStore, so it survives restarts), live view page that reconnects by itself (retry loop in the
 page, stale viewers dropped, never call WebRTC while holding the `peers` lock), hand signs like the OM 7 module's
-(`Hands.kt`: palm = track, V = record/photo, double L = new framing; on by default). The gimbal often failed to connect in the last log (BLE timeouts; Mimo must be closed).
+(`Hands.kt`: palm = track, V = record/photo, double L = new framing; on by default). 0.12.1: the handle's stick is flipped left/right for the front camera while tracking
+(when not tracking, the gimbal moves by its own stick and the app has no say). The gimbal often failed to connect in the last log (BLE timeouts; Mimo must be closed).
 
 ## Future list (owner approved, not started)
 1. Request OIS explicitly for video on the main lens, and log whether it is accepted.

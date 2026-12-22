@@ -84,8 +84,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val script = ScriptSource()
     val trackingCtl = TrackingController(tracker, gimbal, settings, { engine.tanHalfLong() }, {
         // While tracking, the gimbal's stick and the app/web joystick slide the framing instead of moving the gimbal.
+        // The selfie picture is a mirror image, so the handle's left/right flips too (setJoystick does its own).
         val g = buttons.stick()
-        (g.first + framingJoyX).coerceIn(-1f, 1f) to (g.second + framingJoyY).coerceIn(-1f, 1f)
+        val handleX = if (gimbal.frontCamera) -g.first else g.first
+        (handleX + framingJoyX).coerceIn(-1f, 1f) to (g.second + framingJoyY).coerceIn(-1f, 1f)
     })
     @Volatile private var framingJoyX = 0f
     @Volatile private var framingJoyY = 0f
