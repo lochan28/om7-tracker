@@ -19,3 +19,4 @@ app/src/main/assets/models/efficientdet_lite0_fp16.tflite
 app/src/main/assets/models/yolo11n_float16.tflite
 app/src/main/cpp/cactus/
 app/src/main/assets/models/mirage.cact
+.kotlin/

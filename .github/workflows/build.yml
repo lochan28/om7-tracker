@@ -53,13 +53,14 @@ jobs:
           path: |
             app/src/main/cpp/cactus
             app/src/main/assets/models/mirage.cact
-          key: mirage-cactus-4.1.4-v1
+          key: mirage-cactus-4.2.2-v1
 
       - name: Fetch Mirage
         if: steps.mirage-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         run: |
-          pip install --quiet cactus-compute huggingface_hub
+          # 4.4.0 carries engine 4.2.2. Keep in step with tools/build.ps1 and the cache key above.
+          pip install --quiet cactus-compute==4.4.0 huggingface_hub
           python - <<'PY'
           import os, shutil
           from cactus.agent import fetch
