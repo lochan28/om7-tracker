@@ -1,6 +1,5 @@
 package com.lochan.omtracker.ui
 
-import android.content.Intent
 import android.content.res.Configuration
 import android.os.SystemClock
 import androidx.camera.core.CameraSelector
@@ -146,6 +145,7 @@ fun CameraScreen(vm: MainViewModel, hasCamera: Boolean, onRequestPermissions: ()
         if (settings.teleprompter) Teleprompter(settings, cam.recording, Modifier.align(Alignment.TopCenter).padding(top = 52.dp))
 
         var showLive by remember { mutableStateOf(false) }
+        var showGallery by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
         TopBar(vm, ui, cam, gimbal, target, settings, onOpenLab, Modifier.align(Alignment.TopCenter)) {
             if (!settings.liveView) vm.settings.update { it.copy(liveView = true) }
             showLive = true
@@ -158,9 +158,9 @@ fun CameraScreen(vm: MainViewModel, hasCamera: Boolean, onRequestPermissions: ()
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }) {
                 if (landscape) {
                     LeftControls(vm, ui, cam, Modifier.align(Alignment.CenterStart).padding(start = 12.dp))
-                    RightControls(vm, ui, cam, Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { openMedia(context, cam) }
+                    RightControls(vm, ui, cam, Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { showGallery = true }
                 } else {
-                    PortraitControls(vm, ui, cam, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)) { openMedia(context, cam) }
+                    PortraitControls(vm, ui, cam, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)) { showGallery = true }
                 }
             }
         }
@@ -182,16 +182,15 @@ fun CameraScreen(vm: MainViewModel, hasCamera: Boolean, onRequestPermissions: ()
         ui.busyText?.let { Box(Modifier.align(Alignment.Center).offset(y = 90.dp)) { StatusChip(it, dot = Warn) } }
         ui.message?.let { Box(Modifier.align(if (landscape) Alignment.BottomCenter else Alignment.Center).padding(bottom = if (landscape) 24.dp else 0.dp).offset(y = if (landscape) 0.dp else 150.dp)) { StatusChip(it, fill = GlassFillStrong) } }
         if (showLive) LiveSheet(vm, Modifier.align(Alignment.Center)) { showLive = false }
+        ui.sign?.let {
+            Text(
+                it, color = Color.White, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 110.dp, start = 24.dp, end = 24.dp).glass(RoundedCornerShape(24.dp), GlassFillStrong).padding(horizontal = 22.dp, vertical = 14.dp),
+            )
+        }
+        if (showGallery) GallerySheet(vm) { showGallery = false }
         if (ui.showFind) FindSheet(vm, Modifier.align(Alignment.Center))
         if (ui.showSettings) SettingsPanel(vm, settings, onClose = { vm.showSettings(false) })
-    }
-}
-
-private fun openMedia(context: android.content.Context, cam: CameraUiState) {
-    val uri = cam.lastMedia ?: return
-    try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-    } catch (_: Exception) {
     }
 }
 
@@ -484,17 +483,11 @@ private fun ModeStrip(vm: MainViewModel, ui: MainViewModel.UiState, vertical: Bo
 
 /** Last photo or clip as a small rounded thumbnail; tap to open it. */
 @Composable
-private fun GalleryButton(cam: CameraUiState, onGallery: () -> Unit) {
-    val context = LocalContext.current
-    var thumb by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
-    LaunchedEffect(cam.lastMedia) {
-        val uri = cam.lastMedia ?: return@LaunchedEffect
-        thumb = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            try { context.contentResolver.loadThumbnail(uri, android.util.Size(160, 160), null).asImageBitmap() } catch (t: Throwable) { null }
-        }
-    }
+private fun GalleryButton(vm: MainViewModel, onGallery: () -> Unit) {
+    val items by vm.gallery.items.collectAsStateWithLifecycle()
+    val thumb = mediaThumb(items.firstOrNull())
     Box(
-        Modifier.size(52.dp).pressable("Open last photo or video", onClick = onGallery).clip(RoundedCornerShape(14.dp))
+        Modifier.size(52.dp).pressable("Open your photos and videos", onClick = onGallery).clip(RoundedCornerShape(14.dp))
             .background(Color(0xFF3A434C)).border(2.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(14.dp)),
     ) {
         thumb?.let { androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
@@ -529,14 +522,16 @@ private fun Tools(vm: MainViewModel, ui: MainViewModel.UiState, more: Boolean, o
 /** The "More" tray: the less-used tools, each with its name. */
 @Composable
 private fun MoreTray(vm: MainViewModel, ui: MainViewModel.UiState, vertical: Boolean) {
+    val signs by vm.settings.flow.collectAsStateWithLifecycle()
     val items: List<@Composable (Modifier) -> Unit> = listOf(
         { m -> ToolTile("Centre", false, m, "Recentre the gimbal", onClick = { vm.recenter() }) { iconCentre(it) } },
         { m -> ToolTile("Stick", ui.showJoystick, m, "On-screen joystick", onClick = { vm.toggleJoystick() }) { iconStick(it) } },
         { m -> ToolTile("Lens", false, m, "Next lens", onClick = { vm.cycleLens() }) { iconLens(it) } },
         { m -> ToolTile("Find", ui.showFind, m, "Find and track something by name", onClick = { vm.showFind(true) }) { iconTarget(it) } },
+        { m -> ToolTile("Signs", signs.gestures, m, "Hand signs: palm to track, V to record, double L to reframe", onClick = { vm.toggleGestures() }) { iconHand(it) } },
     )
     if (vertical) Column(Modifier.glass(RoundedCornerShape(22.dp)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { items.forEach { it(Modifier.width(96.dp)) } }
-    else Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { items.forEach { it(Modifier.weight(1f)) } }
+    else Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) { items.forEach { it(Modifier.weight(1f)) } }
 }
 
 @Composable
@@ -559,7 +554,7 @@ private fun RightControls(vm: MainViewModel, ui: MainViewModel.UiState, cam: Cam
         ModeStrip(vm, ui, vertical = true, modifier = Modifier.height(150.dp))
         GlassShutter(ui.mode.isPhoto, cam.recording, ui.busyText != null) { vm.onShutter() }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GalleryButton(cam, onGallery)
+            GalleryButton(vm, onGallery)
             FlipButton(vm)
         }
     }
@@ -578,7 +573,7 @@ private fun PortraitControls(vm: MainViewModel, ui: MainViewModel.UiState, cam: 
         ) {
             ModeStrip(vm, ui, vertical = false)
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                GalleryButton(cam, onGallery)
+                GalleryButton(vm, onGallery)
                 GlassShutter(ui.mode.isPhoto, cam.recording, ui.busyText != null) { vm.onShutter() }
                 FlipButton(vm)
             }

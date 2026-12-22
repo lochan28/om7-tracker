@@ -80,8 +80,9 @@ class SubjectTracker(private val context: Context, private val settings: Setting
     // ---- worker thread
     private var detectors: Detectors? = null
     private var gestureEngine: GestureEngine? = null
-    private val gestureHistory = ArrayDeque<String>()
-    private var gestureCooldownUntil = 0L
+    private val gestureGate = GestureGate()
+    private var gestureCloseUp = false
+    @Volatile private var gestureBusy = false // a sign is being held: look more often
     private var lastTimingNs = 0L
     @Volatile private var workerStatus = "Loading models…"
     @Volatile private var workerTimings = ""
@@ -98,6 +99,8 @@ class SubjectTracker(private val context: Context, private val settings: Setting
         val gestures: Boolean, val tap: FloatArray?, val palm: FloatArray?, val bodyPrint: Boolean, val epoch: Int,
         /** Unnamed things: check this box, or (with [look]) search the whole picture for it. */
         val spot: NRect?, val look: Boolean,
+        /** Close-up area for hand signs, see [handArea]. */
+        val hands: NRect?,
     )
     private class Result(val job: Job, val objects: List<Det>?, val faces: List<Det>?, val prints: List<Pair<Crop, Fingerprint>>, val head: FloatArray?, val spot: Pair<NRect, Fingerprint>?)
 
@@ -832,7 +835,8 @@ class SubjectTracker(private val context: Context, private val settings: Setting
         val idle = status == TrackStatus.IDLE
         val detectGap = if (idle) 500_000_000L else rates.detectMs * 1_000_000L
         val dueDetect = tNs - lastJobNs >= detectGap && (searching || active || (idle && cfg.showDetections))
-        val dueGestures = cfg.gestures && rates.gestureMs >= 0 && tNs - lastGestureNs >= rates.gestureMs * 1_000_000L
+        val dueGestures = cfg.gestures && rates.gestureMs >= 0 &&
+            tNs - lastGestureNs >= (if (gestureBusy) minOf(rates.gestureMs, 250L) else rates.gestureMs) * 1_000_000L
 
         var objects = tap != null || palm != null
         var faces = false
@@ -877,6 +881,7 @@ class SubjectTracker(private val context: Context, private val settings: Setting
         val job = Job(
             tNs, head, thX, thY, bmp.width, bmp.height, objects, faces, crops, poseBox,
             dueGestures, tap, palm, kind == Kind.PERSON, cameraEpoch, spot, look,
+            if (dueGestures && active) handArea(head, thX, thY) else null,
         )
         workerBusy = true
         worker.execute { runJob(job, wb) }
@@ -932,7 +937,7 @@ class SubjectTracker(private val context: Context, private val settings: Setting
                 j.crops.map { c -> c to fingerprint(d, image, px, bmp.width, bmp.height, c.box, j.bodyPrint && c.box.h > c.box.w * 0.8f) }
             }
             val head = j.poseBox?.let { poseHead(d, bmp, it) }
-            if (j.gestures) gestureStep(image, j.tNs)
+            if (j.gestures) gestureStep(image, bmp, j.hands, j.tNs)
             if (j.tNs - lastTimingNs > 5_000_000_000L) {
                 lastTimingNs = j.tNs
                 workerTimings = d.timings()
@@ -990,25 +995,49 @@ class SubjectTracker(private val context: Context, private val settings: Setting
         return floatArrayOf((l + hp[0] * (r - l)) / bmp.width, (t + hp[1] * (b - t)) / bmp.height)
     }
 
-    private fun gestureStep(image: MPImage, tNs: Long) {
+    /**
+     * Hand signs, like DJI's: palm, V and a double L. A sign has to be held for about a second. When the subject is
+     * far away its hands are too small to read in the whole picture, so looks alternate with a close-up of it.
+     */
+    private fun gestureStep(image: MPImage, bmp: Bitmap, near: NRect?, tNs: Long) {
         val ge = gestureEngine ?: GestureEngine(context).also { gestureEngine = it }
-        val hands = try { ge.recognize(image) } catch (t: Throwable) { emptyList() }
-        val top = hands.maxByOrNull { it.score }
-        val name = if (top != null && top.score > 0.6f) top.gesture else "None"
-        gestureHistory.addLast(name)
-        while (gestureHistory.size > 4) gestureHistory.removeFirst()
-        if (tNs < gestureCooldownUntil || name == "None" || top == null) return
-        if (gestureHistory.count { it == name } >= 3) {
-            val ev = when (name) {
-                "Open_Palm" -> GestureEvent.Palm(top.x, top.y)
-                "Victory" -> GestureEvent.Victory
-                else -> null
-            } ?: return
-            gestureCooldownUntil = tNs + 2_500_000_000L
-            gestureHistory.clear()
-            AppLog.i(TAG, "Gesture: $name")
-            gestures.tryEmit(ev)
+        if (near == null) gestureCloseUp = false
+        val area = if (gestureCloseUp) near else null
+        val hands = try {
+            if (area == null) ge.recognize(image) else {
+                val l = (area.l * bmp.width).toInt()
+                val t = (area.t * bmp.height).toInt()
+                val w = (area.w * bmp.width).toInt().coerceIn(1, bmp.width - l)
+                val h = (area.h * bmp.height).toInt().coerceIn(1, bmp.height - t)
+                ge.recognize(BitmapImageBuilder(Bitmap.createBitmap(bmp, l, t, w, h)).build())
+                    .map { it.copy(x = area.l + it.x * area.w, y = area.t + it.y * area.h) }
+            }
+        } catch (t: Throwable) { emptyList() }
+        val top = hands.filter { it.score > 0.6f && it.gesture in SIGNS }.maxByOrNull { it.score }
+        val name = if (hands.count { it.isL } >= 2) "Double_L" else top?.gesture
+        // Stay with the view that shows a sign; otherwise try the other one next time.
+        if (name == null && near != null) gestureCloseUp = !gestureCloseUp
+        val sign = gestureGate.step(name, tNs)
+        gestureBusy = gestureGate.busy
+        val ev = when (sign) {
+            "Open_Palm" -> GestureEvent.Palm(top?.x ?: 0.5f, top?.y ?: 0.5f)
+            "Victory" -> GestureEvent.Victory
+            "Double_L" -> GestureEvent.DoubleL
+            else -> return
         }
+        AppLog.i(TAG, "Gesture: $sign" + if (area != null) " (close-up)" else "")
+        gestures.tryEmit(ev)
+    }
+
+    /** Where the hands of a small (far away) followed person can be; null when the whole picture will do. */
+    private fun handArea(head: FloatArray, thX: Float, thY: Float): NRect? {
+        val b = chosenImage(head, thX, thY) ?: return null
+        val a = when (kind) {
+            Kind.PERSON -> NRect(b.cx - b.w * 1.1f, b.t - 0.15f * b.h, b.cx + b.w * 1.1f, b.t + 0.75f * b.h)
+            Kind.FACE -> NRect(b.cx - 3.5f * b.w, b.t - b.h, b.cx + 3.5f * b.w, b.b + 4f * b.h)
+            else -> return null
+        }.clamp()
+        return a.takeIf { max(it.w, it.h) < 0.65f && it.w > 0.05f && it.h > 0.05f }
     }
 
     // ---------------------------------------------------------------- output (tracker thread)
@@ -1148,6 +1177,7 @@ class SubjectTracker(private val context: Context, private val settings: Setting
 
     companion object {
         private const val TAG = "Tracker"
+        private val SIGNS = setOf("Open_Palm", "Victory")
         // Where the aim point comes from (AimGlide smooths the change-over).
         private const val AIM_BOX = 0
         private const val AIM_FACE_LINK = 1

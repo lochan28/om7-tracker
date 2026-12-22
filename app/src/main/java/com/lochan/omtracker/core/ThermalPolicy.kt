@@ -35,7 +35,7 @@ object ThermalPolicy {
     fun rates(level: Int): Rates = when {
         level <= 0 -> Rates(gestureMs = 300, embedMs = 900, detectMs = 100, poseMs = 600)
         level == 1 -> Rates(gestureMs = 600, embedMs = 1500, detectMs = 150, poseMs = 1200)
-        level == 2 -> Rates(gestureMs = -1, embedMs = 2500, detectMs = 250, poseMs = -1)
+        level == 2 -> Rates(gestureMs = 1000, embedMs = 2500, detectMs = 250, poseMs = -1)
         else -> Rates(gestureMs = -1, embedMs = 5000, detectMs = 400, poseMs = -1)
     }
 }

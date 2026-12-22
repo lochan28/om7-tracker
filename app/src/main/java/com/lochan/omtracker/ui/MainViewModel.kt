@@ -58,6 +58,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -89,6 +91,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var framingJoyY = 0f
     private val dolly = DollyZoom(engine)
     val thermal = ThermalWatch(app)
+    val gallery = com.lochan.omtracker.camera.Gallery(app)
 
     /** Holds the gimbal still for a moment before a photo (beats tracking and scripts, loses to the joystick). */
     private val photoHold = object : GimbalController.SpeedSource {
@@ -113,6 +116,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val tracking: Boolean = false,
         val countdown: Int = 0,
         val message: String? = null,
+        /** Big text after a hand sign. */
+        val sign: String? = null,
         val busyText: String? = null,
         val buttonSetup: ButtonSetup? = null,
         val axisPrompt: String? = null,
@@ -181,7 +186,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
+            var n = 0
             while (true) {
+                if (n++ % 10 == 0) liveView.refreshUrl()
                 val c = engine.state.value
                 liveView.status = listOfNotNull(
                     if (c.recording) "● REC" else null,
@@ -282,7 +289,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(lensKey = next.key) }
     }
 
-    fun onShutter() {
+    fun onShutter() = pressShutter(settings.value.countdownS)
+
+    private fun pressShutter(countdown: Int) {
         if (countdownJob?.isActive == true) {
             countdownJob?.cancel()
             _ui.update { it.copy(countdown = 0) }
@@ -290,12 +299,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val cs = engine.state.value
         when (val m = _ui.value.mode) {
-            CaptureMode.PHOTO -> withCountdown(settings.value.countdownS) { takePhotoSteady() }
-            CaptureMode.PANO -> if (automationJob?.isActive == true) cancelAutomation("Pano stopped") else withCountdown(settings.value.countdownS) { startPano() }
+            CaptureMode.PHOTO -> withCountdown(countdown) { takePhotoSteady() }
+            CaptureMode.PANO -> if (automationJob?.isActive == true) cancelAutomation("Pano stopped") else withCountdown(countdown) { startPano() }
             CaptureMode.VIDEO, CaptureMode.DYNAMIC_ZOOM ->
-                if (cs.recording) stopRecording() else withCountdown(settings.value.countdownS) { startVideo() }
+                if (cs.recording) stopRecording() else withCountdown(countdown) { startVideo() }
             CaptureMode.TIMELAPSE, CaptureMode.HYPERLAPSE, CaptureMode.MOTIONLAPSE ->
-                if (cs.recording) stopRecording() else withCountdown(settings.value.countdownS) { startLapse(m) }
+                if (cs.recording) stopRecording() else withCountdown(countdown) { startLapse(m) }
         }
     }
 
@@ -696,29 +705,62 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (tracker.enabled && tracker.state.value.status == TrackStatus.TRACKING) {
                     tracker.setEnabled(false)
                     _ui.update { it.copy(tracking = false) }
-                    toast("Palm: tracking off")
+                    showSign("Tracking off")
                 } else if (link.isReady && !settings.value.directionChecked && !directionCheckFailedThisSession) {
                     // Same as the Track button: learn the directions first, then lock on.
                     autoDirectionCheck(thenTrack = true, lockAt = g.x to g.y)
                 } else {
                     tracker.lockOnPersonAt(g.x, g.y)
                     _ui.update { it.copy(tracking = true) }
-                    toast("Palm: tracking you")
+                    showSign("Tracking you")
                 }
             }
             GestureEvent.Victory -> {
                 if (!settings.value.gestureRecord) return
-                if (engine.state.value.recording) stopRecording()
-                else withCountdown(3) {
-                    when (val m = _ui.value.mode) {
-                        CaptureMode.PHOTO -> engine.takePhoto()
-                        CaptureMode.VIDEO, CaptureMode.DYNAMIC_ZOOM -> startVideo()
-                        CaptureMode.TIMELAPSE, CaptureMode.HYPERLAPSE, CaptureMode.MOTIONLAPSE -> startLapse(m)
-                        CaptureMode.PANO -> startPano()
+                val stopping = engine.state.value.recording || countdownJob?.isActive == true || automationJob?.isActive == true
+                // At least 3 s, to take the hand down before the shot.
+                pressShutter(maxOf(3, settings.value.countdownS))
+                showSign(if (stopping) "Stopped" else if (_ui.value.mode.isPhoto) "Photo in a moment" else "Recording in a moment")
+            }
+            GestureEvent.DoubleL -> {
+                val t = tracker.state.value
+                if (!tracker.enabled || t.status != TrackStatus.TRACKING) { showSign("Show your palm first to start tracking"); return }
+                if (!trackingCtl.hold) {
+                    trackingCtl.hold = true
+                    showSign("Move to your new spot, then show the double L again")
+                    reframeJob = viewModelScope.launch {
+                        // Forgotten, or the subject is gone: carry on with the old framing.
+                        withTimeoutOrNull(20_000) { tracker.state.first { !tracker.enabled || it.status != TrackStatus.TRACKING } }
+                        trackingCtl.hold = false
                     }
+                } else {
+                    reframeJob?.cancel()
+                    setFraming(t.aimX, t.aimY)
+                    trackingCtl.nudge.reset()
+                    trackingCtl.hold = false
+                    showSign("New framing set")
                 }
             }
         }
+    }
+
+    private var reframeJob: Job? = null
+    private var signJob: Job? = null
+
+    /** Feedback for a hand sign, big enough to read from where the subject stands. */
+    private fun showSign(text: String) {
+        signJob?.cancel()
+        signJob = viewModelScope.launch {
+            _ui.update { it.copy(sign = text) }
+            delay(2_500)
+            _ui.update { it.copy(sign = null) }
+        }
+    }
+
+    fun toggleGestures() {
+        val on = !settings.value.gestures
+        settings.update { it.copy(gestures = on) }
+        toast(if (on) "Hand signs on: palm = track, V = record, double L = framing" else "Hand signs off")
     }
 
     /** Hardware keys (incl. a gimbal acting as a Bluetooth keyboard). Returns true if consumed. */
@@ -1254,6 +1296,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         gimbal.removeSource(script)
         engine.release()
         tracker.release()
+        gallery.close()
         super.onCleared()
     }
 }

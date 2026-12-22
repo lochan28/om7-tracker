@@ -171,6 +171,7 @@ class FrameProcessor : SurfaceProcessor {
     /** Only draw the live-view stream while someone is watching (saves GPU work and heat). */
     @Volatile var streamActive = false
     private var streamCount = 0L
+    private var streamFails = 0
 
     /**
      * Sets (or with null, removes) the live-view surface. Waits until the GL thread has let go of the old one, so
@@ -182,6 +183,7 @@ class FrameProcessor : SurfaceProcessor {
             try {
                 if (streamEs != EGL14.EGL_NO_SURFACE) { egl?.releaseSurface(streamEs); streamEs = EGL14.EGL_NO_SURFACE }
                 streamWin = surface
+                streamFails = 0
                 streamW = w
                 streamH = h
             } finally { done.countDown() }
@@ -304,7 +306,11 @@ class FrameProcessor : SurfaceProcessor {
         }
         // Live view at 24 fps (every 5th camera frame skipped) and only while someone watches.
         if (streamWin != null && streamActive && (streamCount++ % 5L) != 4L) {
-            try { drawStream(e, inp, rot, mirror) } catch (t: Throwable) { AppLog.w("GL", "Live view frame failed", t); streamWin = null }
+            try { drawStream(e, inp, rot, mirror); streamFails = 0 } catch (t: Throwable) { 
+                AppLog.w("GL", "Live view frame failed", t)
+                if (streamEs != EGL14.EGL_NO_SURFACE) { try { e.releaseSurface(streamEs) } catch (_: Throwable) {}; streamEs = EGL14.EGL_NO_SURFACE }
+                if (++streamFails >= 5) streamWin = null // it keeps failing: give up until the live view restarts
+            }
         }
         val sink = analysisSink
         if (sink != null && !sink.isBusy()) {

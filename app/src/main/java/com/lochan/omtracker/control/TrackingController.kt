@@ -39,6 +39,9 @@ class TrackingController(
     private var dYaw = 0f
     private var dPitch = 0f
 
+    /** Changing the framing by hand sign: the gimbal waits while the subject walks to its new spot. */
+    @Volatile var hold = false
+
     @Volatile var debug: String = ""
         private set
 
@@ -71,6 +74,15 @@ class TrackingController(
             lastGuardNs = 0L
             nudge.reset()
             return easeToStop(dt, prof)
+        }
+
+        if (hold) {
+            yawGuard.reset()
+            pitchGuard.reset()
+            pause.cancel()
+            offCentreTurn = 0f
+            lastGuardNs = 0L
+            return easeToStop(dt, prof) ?: floatArrayOf(0f, 0f)
         }
 
         val (thX, thY) = tanHalves(t, tanHalfLong())

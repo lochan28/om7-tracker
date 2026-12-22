@@ -48,7 +48,8 @@ If anything misbehaves: Gimbal Lab → **Export & share log**, and send the file
 | --- | --- | --- |
 | ActiveTrack (person, face, pet, any object) | Yes | MediaPipe detector + OpenCV NanoTrack; hold a finger on any subject |
 | Gimbal buttons (record, trigger, switch, zoom slider) | Yes | After **Set up buttons** in Gimbal Lab |
-| Gesture control (palm = track, V = record) | Yes | Settings → Gesture control |
+| Gesture control | Yes | Hold for a second: palm = start/stop tracking, V = start/stop recording or take a photo, both hands as an L = move to a new spot in the frame, again to keep it. **More → Signs** turns it off |
+| Album | Yes | Bottom-left button: everything shot with the app, also after a restart |
 | Framing position | Yes | **Frame** button, drag the crosshair |
 | Tracking speed / deadzone | Yes | Slow / Normal / Fast, deadzone slider |
 | 4K 30 / 1080p 30 / 1080p 60 video | Yes | Phone EIS is turned off (the gimbal stabilises) |

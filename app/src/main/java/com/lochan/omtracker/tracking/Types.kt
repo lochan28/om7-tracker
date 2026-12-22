@@ -90,6 +90,8 @@ data class TargetState(
 sealed class GestureEvent {
     data class Palm(val x: Float, val y: Float) : GestureEvent()
     data object Victory : GestureEvent()
+    /** Both hands making an "L" (a film-maker's frame): change where the subject sits. */
+    data object DoubleL : GestureEvent()
 }
 
 /** One Euro filter (Casiez et al.): smooths jitter when slow, keeps lag low when fast. */

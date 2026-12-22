@@ -59,7 +59,7 @@ data class AppSettings(
     /** Where the eyes sit when a face is followed (selfies): about a third of the way down. */
     val faceFramingY: Float = 0.38f,
     val latencyFactor: Float = 0.8f,
-    val gestures: Boolean = false,
+    val gestures: Boolean = true,
     val gestureRecord: Boolean = true,
     // Gimbal
     val invertPan: Boolean = false,
@@ -119,7 +119,7 @@ class SettingsStore(context: Context) {
         put("trackTilt", s.trackTilt); put("stickFraming", s.stickFraming); put("nightPhoto", s.nightPhoto); put("yolo", s.yolo); put("hevc", s.hevc); put("liveView", s.liveView); put("liveViewHd", s.liveViewHd); put("framingX", s.framingX.toDouble()); put("framingY", s.framingY.toDouble())
         put("faceFramingY", s.faceFramingY.toDouble())
         put("latencyFactor", s.latencyFactor.toDouble())
-        put("gestures", s.gestures); put("gestureRecord", s.gestureRecord)
+        put("handSigns", s.gestures); put("gestureRecord", s.gestureRecord)
         put("invertPan", s.invertPan); put("invertTilt", s.invertTilt); put("maxSpeedDps", s.maxSpeedDps.toDouble())
         put("joystickSpeedDps", s.joystickSpeedDps.toDouble()); put("volumeKeyShutter", s.volumeKeyShutter)
         put("lastDevice", s.lastDevice ?: JSONObject.NULL); put("panMotorSign", s.panMotorSign)
@@ -164,7 +164,7 @@ class SettingsStore(context: Context) {
             framingY = f("framingY", d.framingY),
             faceFramingY = f("faceFramingY", d.faceFramingY),
             latencyFactor = f("latencyFactor", d.latencyFactor),
-            gestures = j.optBoolean("gestures", d.gestures),
+            gestures = j.optBoolean("handSigns", d.gestures) // was "gestures", off by default, before 0.12.0,
             gestureRecord = j.optBoolean("gestureRecord", d.gestureRecord),
             invertPan = j.optBoolean("invertPan", d.invertPan),
             invertTilt = j.optBoolean("invertTilt", d.invertTilt),

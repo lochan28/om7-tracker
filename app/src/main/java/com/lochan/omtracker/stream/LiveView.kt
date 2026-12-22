@@ -6,6 +6,7 @@ import com.lochan.omtracker.camera.FrameProcessor
 import com.lochan.omtracker.core.AppLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.EglBase
@@ -58,7 +59,27 @@ class LiveView(
     private var source: VideoSource? = null
     private var track: VideoTrack? = null
     private var surface: Surface? = null
-    private val peers = ArrayList<PeerConnection>()
+
+    /** One viewer. Its [state] is kept here, so nobody has to ask WebRTC for it while holding the lock. */
+    private class Peer(val page: String) {
+        lateinit var pc: PeerConnection
+        val bornMs = android.os.SystemClock.uptimeMillis()
+        @Volatile var state = PeerConnection.PeerConnectionState.NEW
+
+        /** Gone, or still not connected long after it asked to. */
+        fun dead() = when (state) {
+            PeerConnection.PeerConnectionState.CONNECTED -> false
+            PeerConnection.PeerConnectionState.NEW, PeerConnection.PeerConnectionState.CONNECTING -> android.os.SystemClock.uptimeMillis() - bornMs > 10_000
+            else -> true
+        }
+
+        /** Never call while holding the [peers] lock: closing calls back into [countViewers] on WebRTC's thread. */
+        fun end() {
+            try { pc.close() } catch (_: Throwable) {}
+            try { pc.dispose() } catch (_: Throwable) {}
+        }
+    }
+    private val peers = ArrayList<Peer>()
 
     fun start(width: Int = 720, height: Int = 1280, maxKbps: Int = 4000) {
         if (_state.value.running) return
@@ -84,9 +105,10 @@ class LiveView(
             track = f.createVideoTrack("camera", src)
             this.maxKbps = maxKbps
 
-            val ss = ServerSocket(PORT)
+            val ss = ServerSocket()
+            ss.reuseAddress = true
             server = ss
-            thread(name = "live-view-http", isDaemon = true) { serve(ss) }
+            thread(name = "live-view-http", isDaemon = true) { if (listen(ss)) serve(ss) }
             val url = "http://${localIp() ?: "phone-ip"}:$PORT"
             _state.value = State(true, url, 0)
             AppLog.i(TAG, "Live view on $url (${width}x$height, up to $maxKbps kbps)")
@@ -109,7 +131,7 @@ class LiveView(
         // 1. The camera stops drawing into our surface (waits for the GL thread), 2. viewers close, 3. WebRTC goes.
         processor.setStreamOutput(null, 0, 0)
         val gone = synchronized(peers) { peers.toList().also { peers.clear() } } // closed outside the lock: closing calls back into countViewers
-        gone.forEach { try { it.close() } catch (_: Throwable) {}; try { it.dispose() } catch (_: Throwable) {} }
+        gone.forEach { it.end() }
         try { source?.capturerObserver?.onCapturerStopped() } catch (_: Throwable) {}
         try { helper?.stopListening() } catch (_: Throwable) {}
         try { track?.dispose() } catch (_: Throwable) {}
@@ -151,6 +173,36 @@ class LiveView(
 
     // ---------------------------------------------------------------- tiny HTTP server
 
+    /** Takes the port. Right after reopening the app the previous screen may still hold it for a moment: keep trying. */
+    private fun listen(ss: ServerSocket): Boolean {
+        var tries = 0
+        while (!ss.isClosed) {
+            try {
+                ss.bind(java.net.InetSocketAddress(PORT))
+                return true
+            } catch (t: Throwable) {
+                if (ss.isClosed) return false
+                if (++tries < 20) { Thread.sleep(500); continue }
+                AppLog.e(TAG, "Live view couldn't use port $PORT", t)
+                stop()
+                _state.value = State(error = "Live view didn't start: ${t.message}")
+                return false
+            }
+        }
+        return false
+    }
+
+    /** The phone's address changes when it joins another Wi-Fi or turns its hotspot on: keep the link right. */
+    fun refreshUrl() {
+        val s = _state.value
+        if (!s.running) return
+        val url = "http://${localIp() ?: "phone-ip"}:$PORT"
+        if (url != s.url) {
+            AppLog.i(TAG, "Live view is now on $url")
+            _state.update { if (it.running) it.copy(url = url) else it }
+        }
+    }
+
     private fun serve(ss: ServerSocket) {
         while (!ss.isClosed) {
             val s = try { ss.accept() } catch (t: Throwable) { break }
@@ -176,8 +228,8 @@ class LiveView(
         val out = s.getOutputStream()
         when {
             method == "GET" && (path == "/" || path.startsWith("/?")) -> reply(out, "text/html; charset=utf-8", PAGE)
-            method == "POST" && path == "/offer" -> {
-                val answer = answer(body)
+            method == "POST" && path.substringBefore("?") == "/offer" -> {
+                val answer = answer(body, path.substringAfter("id=", "").take(40))
                 if (answer == null) reply(out, "text/plain", "busy", 503) else reply(out, "application/sdp", answer)
             }
             method == "POST" && path.startsWith("/joy") -> {
@@ -204,19 +256,25 @@ class LiveView(
 
     // ---------------------------------------------------------------- WebRTC: one peer per viewer, no ICE servers (same network)
 
-    private fun answer(offerSdp: String): String? {
+    private fun answer(offerSdp: String, page: String): String? {
         val f = factory ?: return null
         val t = track ?: return null
+        // Drop viewers that went away, and this page's own earlier connection (it's reconnecting); at most 3 at once.
+        val old: List<Peer>
+        val full: Boolean
         synchronized(peers) {
-            // Drop viewers that went away; at most 3 at once.
-            peers.removeAll { p -> (p.connectionState() in setOf(PeerConnection.PeerConnectionState.CLOSED, PeerConnection.PeerConnectionState.FAILED, PeerConnection.PeerConnectionState.DISCONNECTED)).also { if (it) p.dispose() } }
-            if (peers.size >= 3) return null
+            old = peers.filter { it.dead() || (page.isNotEmpty() && it.page == page) }
+            peers.removeAll(old.toSet())
+            full = peers.size >= 3
         }
+        old.forEach { it.end() }
+        if (full) return null
+        val peer = Peer(page)
         val done = CountDownLatch(1)
         val cfg = PeerConnection.RTCConfiguration(emptyList()).apply { sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN }
         val pc = f.createPeerConnection(cfg, object : PeerConnection.Observer {
             override fun onIceGatheringChange(s: PeerConnection.IceGatheringState) { if (s == PeerConnection.IceGatheringState.COMPLETE) done.countDown() }
-            override fun onConnectionChange(s: PeerConnection.PeerConnectionState) { AppLog.d(TAG, "Viewer: $s"); countViewers() }
+            override fun onConnectionChange(s: PeerConnection.PeerConnectionState) { AppLog.d(TAG, "Viewer: $s"); peer.state = s; countViewers() }
             override fun onSignalingChange(s: PeerConnection.SignalingState) {}
             override fun onIceConnectionChange(s: PeerConnection.IceConnectionState) { AppLog.d(TAG, "Viewer network: $s") }
             override fun onIceConnectionReceivingChange(b: Boolean) {}
@@ -252,7 +310,9 @@ class LiveView(
         val a = ans ?: run { pc.dispose(); return null }
         if (!await { obs -> pc.setLocalDescription(obs, a) }) { pc.dispose(); return null }
         done.await(3, TimeUnit.SECONDS) // all local addresses gathered (no trickle: one round trip)
-        synchronized(peers) { peers += pc }
+        peer.pc = pc
+        synchronized(peers) { peers += peer }
+        countViewers()
         AppLog.i(TAG, "Viewer joined")
         val sdp = pc.localDescription?.description
         AppLog.d(TAG, "Answer has ${sdp?.lines()?.count { it.startsWith("a=candidate") } ?: 0} address(es): " +
@@ -261,9 +321,9 @@ class LiveView(
     }
 
     private fun countViewers() {
-        val n = synchronized(peers) { peers.count { it.connectionState() == PeerConnection.PeerConnectionState.CONNECTED } }
+        val n = synchronized(peers) { peers.count { it.state == PeerConnection.PeerConnectionState.CONNECTED } }
         processor.streamActive = n > 0
-        _state.value = _state.value.copy(viewers = n)
+        _state.update { it.copy(viewers = n) }
     }
 
     private fun await(op: (SdpObserver) -> Unit): Boolean {
@@ -332,25 +392,56 @@ button:active{transform:scale(.94)}
 <div id="tap">Tap to start</div>
 <script>
 const v=document.getElementById('v'),conn=document.getElementById('conn');
+// Keeps the picture coming by itself: whatever goes wrong (app closed, Wi-Fi gone, no picture), it tries again.
+const me=Math.random().toString(36).slice(2);
+let pc=null,run=0,timer=0,tries=0,frames=-1,stuck=0;
+function later(ms){clearTimeout(timer);timer=setTimeout(go,ms)}
+function get(url,opt,ms){const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);return fetch(url,{...opt,signal:c.signal}).then(async r=>({ok:r.ok,text:await r.text()})).finally(()=>clearTimeout(t))}
 async function go(){
-  conn.textContent='Connecting…';
-  const pc=new RTCPeerConnection();
-  pc.addTransceiver('video',{direction:'recvonly'});
-  pc.ontrack=e=>{try{e.receiver.playoutDelayHint=0;e.receiver.jitterBufferTarget=0}catch(_){} v.srcObject=e.streams[0]||new MediaStream([e.track]);v.play().catch(()=>{document.getElementById('tap').style.display='flex'})};
-  pc.oniceconnectionstatechange=()=>{if(pc.connectionState!=='connected')conn.textContent='Network: '+pc.iceConnectionState};
-  pc.onconnectionstatechange=()=>{conn.textContent={connected:'Live',connecting:'Connecting…',disconnected:'Reconnecting…',failed:'Lost',closed:'Closed'}[pc.connectionState]||pc.connectionState;
-    if(pc.connectionState==='failed'||pc.connectionState==='disconnected'){pc.close();setTimeout(go,1500)}};
-  await pc.setLocalDescription(await pc.createOffer());
-  await new Promise(r=>{if(pc.iceGatheringState==='complete')return r();pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete')r()};setTimeout(r,1500)});
-  const res=await fetch('/offer',{method:'POST',body:pc.localDescription.sdp});
-  if(!res.ok){conn.textContent='Phone busy (3 viewers max)';return}
-  await pc.setRemoteDescription({type:'answer',sdp:await res.text()});
+  clearTimeout(timer);
+  const mine=++run,old=()=>mine!==run;
+  if(pc){pc.onconnectionstatechange=pc.ontrack=null;pc.close()}
+  if(!tries)conn.textContent='Connecting…';
+  const p=pc=new RTCPeerConnection();
+  p.addTransceiver('video',{direction:'recvonly'});
+  p.ontrack=e=>{try{e.receiver.playoutDelayHint=0;e.receiver.jitterBufferTarget=0}catch(_){} v.srcObject=e.streams[0]||new MediaStream([e.track]);v.play().catch(e=>{if(e.name==='NotAllowedError')document.getElementById('tap').style.display='flex'})};
+  p.onconnectionstatechange=()=>{
+    const s=p.connectionState;
+    if(s==='connected'){tries=0;frames=-1;stuck=0;clearTimeout(timer);conn.textContent='Live'}
+    else if(s==='disconnected'){conn.textContent='Reconnecting…';later(2000)}
+    else if(s==='failed'){conn.textContent='Reconnecting…';later(300)}
+  };
+  try{
+    await p.setLocalDescription(await p.createOffer());
+    await new Promise(r=>{if(p.iceGatheringState==='complete')return r();p.onicegatheringstatechange=()=>{if(p.iceGatheringState==='complete')r()};setTimeout(r,1500)});
+    if(old())return;
+    const res=await get('/offer?id='+me,{method:'POST',body:p.localDescription.sdp},9000);
+    if(old())return;
+    if(!res.ok){tries++;conn.textContent='Phone busy (3 viewers max), trying again…';return later(3000)}
+    await p.setRemoteDescription({type:'answer',sdp:res.text});
+    if(old()||p.connectionState==='connected')return;
+    tries++;later(8000);
+  }catch(e){
+    if(old())return;
+    tries++;conn.textContent='Waiting for the phone. Open OM Tracker';later(Math.min(1000*tries,3000));
+  }
 }
+const live=()=>pc&&pc.connectionState==='connected';
+// Connected but no new picture for a while (the app was in the background, say): start over.
+setInterval(()=>{
+  if(!live()||document.hidden){stuck=0;return}
+  const n=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality().totalVideoFrames:v.currentTime;
+  if(n!==frames){frames=n;stuck=0;conn.textContent='Live';return}
+  if(++stuck>=3)conn.textContent='Waiting for the camera…';
+  if(stuck>=10){stuck=0;go()}
+},1000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!live())go()});
+addEventListener('online',()=>{if(!live())go()});
 document.getElementById('tap').onclick=e=>{e.currentTarget.style.display='none';v.play()};
 document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>fetch('/cmd/'+b.dataset.c,{method:'POST'}));
 document.getElementById('rec').onclick=()=>fetch('/cmd/shutter',{method:'POST'});
 document.getElementById('fs').onclick=()=>{(document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()).catch(()=>{})};
-setInterval(()=>fetch('/status').then(r=>r.text()).then(t=>document.getElementById('st').textContent=t).catch(()=>{}),1000);
+setInterval(()=>get('/status',{},3000).then(r=>document.getElementById('st').textContent=r.text).catch(()=>{document.getElementById('st').textContent=''}),1000);
 const pad=document.getElementById('pad'),knob=document.getElementById('knob'),jsb=document.getElementById('js');
 let jx=0,jy=0,sent='',drag=false;
 jsb.onclick=()=>{const on=pad.style.display!=='block';pad.style.display=on?'block':'none';jsb.classList.toggle('on',on)};
@@ -361,7 +452,7 @@ pad.onpointermove=e=>{if(drag)mv(e)};
 pad.onpointerup=pad.onpointercancel=()=>{drag=false;jx=0;jy=0;setKnob(0,0);send(true)};
 function send(force){const k=jx.toFixed(2)+','+jy.toFixed(2);if(!force&&k===sent&&k==='0.00,0.00')return;sent=k;fetch('/joy?x='+jx.toFixed(2)+'&y='+jy.toFixed(2),{method:'POST'}).catch(()=>{})}
 setInterval(()=>{if(drag)send(false)},70);
-go().catch(e=>conn.textContent='Error: '+e);
+go();
 </script></body></html>"""
     }
 }

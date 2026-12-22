@@ -278,7 +278,7 @@ class Detectors(private val context: Context) {
 
 /** MediaPipe gesture recognizer (Open_Palm, Victory, Thumb_Up, …). CPU, run a few times per second. */
 class GestureEngine(context: Context) {
-    data class Hand(val gesture: String, val score: Float, val x: Float, val y: Float)
+    data class Hand(val gesture: String, val score: Float, val x: Float, val y: Float, val isL: Boolean)
 
     private val slot: Slot<GestureRecognizer>? = if (!hasModel(context, Detectors.GESTURE_MODEL)) null else Slot(
         "Gesture recognizer",
@@ -306,13 +306,14 @@ class GestureEngine(context: Context) {
 
     fun recognize(image: MPImage): List<Hand> = slot?.run(emptyList<Hand>()) { gr ->
         val r = gr.recognize(image)
-        val landmarks = r.landmarks()
-        r.gestures().mapIndexedNotNull { i, cats ->
-            val c = cats.firstOrNull() ?: return@mapIndexedNotNull null
-            val lm = landmarks.getOrNull(i)
-            val x = lm?.map { it.x() }?.average()?.toFloat() ?: 0.5f
-            val y = lm?.map { it.y() }?.average()?.toFloat() ?: 0.5f
-            Hand(c.categoryName(), c.score(), x, y)
+        val gestures = r.gestures()
+        r.landmarks().mapIndexed { i, lm ->
+            val c = gestures.getOrNull(i)?.firstOrNull()
+            val xs = FloatArray(lm.size) { lm[it].x() * image.width }
+            val ys = FloatArray(lm.size) { lm[it].y() * image.height }
+            val x = lm.map { it.x() }.average().toFloat()
+            val y = lm.map { it.y() }.average().toFloat()
+            Hand(c?.categoryName() ?: "None", c?.score() ?: 0f, x, y, HandShape.isL(xs, ys))
         }
     } ?: emptyList()
 

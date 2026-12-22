@@ -273,6 +273,14 @@ fun Dot(color: Color, size: Dp = 8.dp) = Box(Modifier.size(size).background(colo
 @Composable
 fun FillBox(content: @Composable () -> Unit) = Box(Modifier.fillMaxSize()) { content() }
 
+/** A V sign. */
+fun DrawScope.iconHand(c: Color) {
+    val w = size.width; val h = size.height; val s = sw() * 1.4f
+    drawLine(c, Offset(w * 0.42f, h * 0.6f), Offset(w * 0.24f, h * 0.1f), s, StrokeCap.Round)
+    drawLine(c, Offset(w * 0.58f, h * 0.6f), Offset(w * 0.76f, h * 0.1f), s, StrokeCap.Round)
+    drawCircle(c, w * 0.2f, Offset(w * 0.5f, h * 0.72f), style = Stroke(sw()))
+}
+
 fun DrawScope.iconQr(c: Color) {
     val w = size.width; val s = w * 0.36f; val sw = w * 0.09f
     listOf(Offset(0f, 0f), Offset(w - s, 0f), Offset(0f, w - s)).forEach { o ->
