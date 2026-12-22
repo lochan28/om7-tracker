@@ -27,7 +27,9 @@ Repo: github.com/lochan28/om7-tracker. CI builds the APK and publishes it to the
 ## Build and CI
 - `.github/workflows/build.yml` exports YOLO11n at build time (ultralytics to LiteRT, AGPL-3.0, not stored in git),
   fetches the Mirage engine and weights, runs `assembleDebug testDebugUnitTest`, publishes the `latest` release.
-- No local Android SDK here: push and let CI compile. Check with `gh run list`. `gh workflow run` is blocked
+- On the owner's Windows laptop: `powershell -ExecutionPolicy Bypass -File tools\build.ps1` (same signing key, `app/debug.keystore`, so it
+  installs over the CI build). Gets YOLO and Mirage on the first run.
+- In the cloud there's no Android SDK: push and let CI compile. Check with `gh run list`. `gh workflow run` is blocked
   (GraphQL); dispatch with `gh api -X POST repos/lochan28/om7-tracker/actions/workflows/<file>/dispatches -f ref=main`.
 - Kotlin needs `-Xskip-metadata-version-check` (LiteRT 2.3). Bump `versionCode`/`versionName` in app/build.gradle.kts
   per release (now 0.12.0 / 42).
