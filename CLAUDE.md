@@ -33,7 +33,7 @@ Repo: github.com/lochan28/om7-tracker. CI builds the APK and publishes it to the
 - In the cloud there's no Android SDK: push and let CI compile. Check with `gh run list`. `gh workflow run` is blocked
   (GraphQL); dispatch with `gh api -X POST repos/lochan28/om7-tracker/actions/workflows/<file>/dispatches -f ref=main`.
 - Kotlin needs `-Xskip-metadata-version-check` (LiteRT 2.3). Bump `versionCode`/`versionName` in app/build.gradle.kts
-  per release (now 0.14.0 / 47).
+  per release (now 0.14.1 / 48).
 - Debug logs: Gimbal Lab, "Copy log". The owner pastes them back; read them before guessing.
 
 ## Phone facts
@@ -42,7 +42,7 @@ Repo: github.com/lochan28/om7-tracker. CI builds the APK and publishes it to the
 - EIS is off on purpose (the tracker and gimbal need the raw view). OIS for photos is on; video OIS not explicit.
 - YOLO runs about 15-18 ms on GPU; tracking 25-30 fps. Keep heat low (ThermalPolicy).
 
-## Status (0.14.0)
+## Status (0.14.1)
 Done: joystick framing, all lenses, HEVC, Glass UI, YOLO on GPU, live view + QR + web joystick, drag-to-select
 tracking, track-by-name (Mirage), lifecycle reopen fix, tap-to-focus (focus ring, all lenses).
 Checked on the phone (0.13.0): gallery, photo and video on both cameras, camera switch without the flash (0.10.2), zoom stops, tap-to-focus.
@@ -63,10 +63,12 @@ no longer jump on the extra lenses; 1080p 60 offered only if the camera supports
 0.13.2 (not checked on the phone yet): in the background the gimbal link stays connected but quiet (after a full disconnect the OM 7 took 1 to 6 minutes to accept
 a connection again); the live view page looks for the phone at its last few addresses (`/ping`, the phone hops between two Wi-Fi networks); top buttons sit
 below the status bar (`topSafe()`: its icons show for ~5 s at launch and when recording starts); shutter blink and thumbnail pop on photos.
-0.14.0 (not checked on the phone yet): new screens, design approved by the owner. One row (gallery, Track, shutter, Tools, flip), five modes with
+0.14.0 (upright screens checked on the phone; sideways, tracking and anything that moves the gimbal not yet): new screens, design approved by the owner. One row (gallery, Track, shutter, Tools, flip), five modes with
 Hyperlapse and Motionlapse inside Timelapse, options for pano and timelapses above the shutter, Move and Centre next to the zoom while tracking,
 corner brackets around the subject, gallery filter and days. Removed on purpose: Lens button, colour effects, teleprompter, histogram,
 the old-detector switch. Blue (`Accent`) means on or following; red is only recording.
+0.14.1 (not checked on the phone yet): Pro has exposure, ISO, shutter and focus on directly opened lenses too (HEVC video, selfie, ultra-wide, tele);
+live view says "No Wi-Fi" instead of showing a link that can't work.
 Wanted by the owner: the gimbal's red recording light, which DJI Mimo turns on. The command isn't in any public notes; it needs a Bluetooth log of Mimo
 starting a recording, and the owner's OK before any new command is added to `GimbalCmd.check`.
 

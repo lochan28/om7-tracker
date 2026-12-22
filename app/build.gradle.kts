@@ -15,8 +15,8 @@ android {
         applicationId = "com.lochan.omtracker"
         minSdk = 29
         targetSdk = 35
-        versionCode = 47
-        versionName = "0.14.0"
+        versionCode = 48
+        versionName = "0.14.1"
         ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared") } }
     }

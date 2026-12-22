@@ -44,6 +44,7 @@ class LiveView(
     private val onJoystick: (Float, Float) -> Unit,
     private val onCommand: (String) -> Unit,
 ) {
+    /** [url] is null while the phone has no Wi-Fi or hotspot address to reach it at. */
     data class State(val running: Boolean = false, val url: String? = null, val viewers: Int = 0, val error: String? = null)
 
     private val _state = MutableStateFlow(State())
@@ -109,10 +110,11 @@ class LiveView(
             ss.reuseAddress = true
             server = ss
             thread(name = "live-view-http", isDaemon = true) { if (listen(ss)) serve(ss) }
-            val url = "http://${localIp() ?: "phone-ip"}:$PORT"
-            remember(localIp())
+            val ip = localIp()
+            val url = ip?.let { "http://$it:$PORT" }
+            remember(ip)
             _state.value = State(true, url, 0)
-            AppLog.i(TAG, "Live view on $url (${width}x$height, up to $maxKbps kbps)")
+            AppLog.i(TAG, "Live view on ${url ?: "(no Wi-Fi yet)"} (${width}x$height, up to $maxKbps kbps)")
         } catch (t: Throwable) {
             AppLog.e(TAG, "Live view didn't start", t)
             stop()
@@ -197,10 +199,11 @@ class LiveView(
     fun refreshUrl() {
         val s = _state.value
         if (!s.running) return
-        val url = "http://${localIp() ?: "phone-ip"}:$PORT"
+        val ip = localIp()
+        val url = ip?.let { "http://$it:$PORT" }
         if (url != s.url) {
-            AppLog.i(TAG, "Live view is now on $url")
-            remember(localIp())
+            AppLog.i(TAG, "Live view is now on ${url ?: "(no Wi-Fi)"}")
+            remember(ip)
             _state.update { if (it.running) it.copy(url = url) else it }
         }
     }
@@ -364,7 +367,8 @@ class LiveView(
         /** The phone's address on Wi-Fi or its own hotspot (private IPv4), for the link. */
         fun localIp(): String? = try {
             NetworkInterface.getNetworkInterfaces().toList()
-                .filter { it.isUp && !it.isLoopback }
+                // Mobile data can have a private address too, but nobody nearby can reach the phone there.
+                .filter { n -> n.isUp && !n.isLoopback && listOf("rmnet", "ccmni").none { n.name.startsWith(it) } }
                 .sortedBy { if (it.name.startsWith("wlan") || it.name.startsWith("ap") || it.name.startsWith("swlan")) 0 else 1 }
                 .flatMap { it.inetAddresses.toList() }
                 .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }?.hostAddress
