@@ -28,6 +28,7 @@ import com.lochan.omtracker.control.ScriptSource
 import com.lochan.omtracker.control.TrackingController
 import com.lochan.omtracker.control.ZoomControl
 import com.lochan.omtracker.control.ZoomStops
+import com.lochan.omtracker.core.VideoPreset
 import com.lochan.omtracker.core.AppLog
 import com.lochan.omtracker.core.ThermalWatch
 import com.lochan.omtracker.core.AppSettings
@@ -201,6 +202,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 kotlinx.coroutines.delay(500)
             }
         }
+        // This choice did nothing on phones that keep 60 fps to themselves: it recorded at 30 anyway.
+        if (settings.value.video == VideoPreset.FHD60 && !engine.supports60) settings.update { it.copy(video = VideoPreset.FHD30) }
         autoConnect()
     }
 
@@ -796,6 +799,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onPermissionsChanged() = autoConnect()
 
+    /** The gimbal is let go in the background and picked up again on return. */
+    fun onAppVisible(visible: Boolean) = if (visible) link.resume() else link.pause()
+
     private fun autoConnect() {
         val addr = settings.value.lastDevice ?: return
         if (hasBtPermissions() && !link.isReady) link.connect(addr)
@@ -1279,6 +1285,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun applyManual(m: ManualControls) = engine.applyManual(m)
     fun updateSettings(block: (AppSettings) -> AppSettings) {
         val before = settings.value
+        if (engine.state.value.recording) {
+            val next = block(before)
+            // These restart the camera, which would cut the clip short.
+            if (next.video != before.video || next.hevc != before.hevc || next.highBitrate != before.highBitrate || next.nightPhoto != before.nightPhoto) {
+                toast("Stop recording first")
+                return
+            }
+        }
         settings.update(block)
         val after = settings.value
         if (before.analysisRotationOffset != after.analysisRotationOffset) engine.updateUprightRotation()

@@ -106,7 +106,7 @@ fun CameraScreen(vm: MainViewModel, hasCamera: Boolean, onRequestPermissions: ()
     }
 
     if (hasCamera) {
-        LaunchedEffect(ui.mode, ui.lensFacing, ui.lensKey, settings.nightPhoto, settings.video, settings.highBitrate) { vm.bindCamera(owner, previewView) }
+        LaunchedEffect(ui.mode, ui.lensFacing, ui.lensKey, settings.nightPhoto, settings.video, settings.highBitrate, settings.hevc) { vm.bindCamera(owner, previewView) }
     }
     LaunchedEffect(ui.message) {
         if (ui.message != null) {
@@ -384,8 +384,10 @@ private fun TopBar(
             }
             StatusChip(gText, dot = gDot, onClick = onOpenLab, desc = "Gimbal: $gText. Open Gimbal Lab")
             if (cam.recording) RecordingPill(cam, vm)
-            else StatusChip(cam.videoLabel.ifEmpty { "…" }, onClick = { vm.showSettings(true) }, desc = "Quality ${cam.videoLabel}. Change in settings")
-            Spacer(Modifier.weight(1f))
+            // Takes only the room that's left, so a long label can never push the buttons off the screen.
+            Box(Modifier.weight(1f)) {
+                if (!cam.recording) StatusChip(cam.videoLabel.ifEmpty { "…" }, onClick = { vm.showSettings(true) }, desc = "Quality ${cam.videoLabel}. Change in settings")
+            }
             val liveOn by vm.liveView.state.collectAsStateWithLifecycle()
             GlassIconButton("Live view: show the QR code to watch from another device", active = liveOn.running, size = 44.dp, onClick = onLive) { iconQr(it) }
             GlassIconButton("Gimbal Lab", size = 44.dp, onClick = onOpenLab) { iconWrench(it) }

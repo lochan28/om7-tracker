@@ -70,6 +70,10 @@ class DirectCamera(
         all.filter { kotlin.math.abs(it.width.toFloat() / it.height - aspect) < 0.02f && it.width <= maxW && it.height <= maxH }
             .maxByOrNull { it.width * it.height }
 
+    /** True if this lens can hold a steady [fps]. */
+    fun supportsFps(fps: Int): Boolean =
+        chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.contains(Range(fps, fps)) == true
+
     val streamSize: Size get() = (if (photo) best(sizes(SurfaceTexture::class.java), 4f / 3f, 1600, 1200) else best(sizes(SurfaceTexture::class.java), 16f / 9f, 1920, 1080))
         ?: Size(1920, 1080)
     fun recordSize(uhd: Boolean): Size =
@@ -114,7 +118,7 @@ class DirectCamera(
         val inp = input ?: return
         session?.close()
         session = null
-        val outs = listOfNotNull(inp, rec, jpeg?.surface).map { OutputConfiguration(it) }
+        val outs = try { listOfNotNull(inp, rec, jpeg?.surface).map { OutputConfiguration(it) } } catch (t: Throwable) { onError("Lens $id: ${t.message}"); return }
         val cfg = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outs, { handler.post(it) }, object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(s: CameraCaptureSession) {
                 if (closed) { s.close(); return }
@@ -132,8 +136,15 @@ class DirectCamera(
         try { d.createCaptureSession(cfg) } catch (t: Throwable) { onError("Lens $id: ${t.message}") }
     }
 
-    private fun request(template: Int): CaptureRequest.Builder? {
-        val d = device ?: return null
+    /** Null when the lens is gone: Android can take it away at any moment (app sent to the background mid-open). */
+    private fun request(template: Int): CaptureRequest.Builder? = try {
+        device?.let { buildRequest(it, template) }
+    } catch (t: Throwable) {
+        AppLog.w(TAG, "Lens $id request not made: ${t.message}")
+        null
+    }
+
+    private fun buildRequest(d: CameraDevice, template: Int): CaptureRequest.Builder {
         val b = d.createCaptureRequest(template)
         input?.let { b.addTarget(it) }
         recorder?.surface?.let { b.addTarget(it) }

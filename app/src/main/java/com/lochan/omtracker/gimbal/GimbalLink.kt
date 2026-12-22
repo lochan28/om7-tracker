@@ -47,6 +47,8 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
 
     companion object {
         private const val TAG = "BLE"
+        private const val PAUSE_AFTER_MS = 5_000L
+        private const val RECHECK_MS = 2_500L
         val SERVICE: UUID = uuid16(0xFFF0)
         val NOTIFY: UUID = uuid16(0xFFF4)
         val WRITE: UUID = uuid16(0xFFF5)
@@ -83,6 +85,7 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
     private var wanted: String? = null
     private var reconnectDelayMs = 1000L
     private var scanning = false
+    private var paused = false
 
     val isReady: Boolean get() = _info.value.state == State.READY
     val bluetoothOn: Boolean get() = adapter?.isEnabled == true
@@ -149,12 +152,49 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
             }
             stopScanInternal()
             wanted = address
+            paused = false
             reconnectDelayMs = 1000
             connectInternal(address)
         }
     }
 
-    private fun connectInternal(address: String) {
+    /**
+     * App in the background: lets go of the gimbal after [PAUSE_AFTER_MS] (a quick trip to another app keeps the
+     * link). Android freezes background apps, and the gimbal's steady stream of messages would then pile up until
+     * Android shuts the app down.
+     */
+    fun pause() {
+        handler.removeCallbacks(pauseRunnable)
+        handler.postDelayed(pauseRunnable, PAUSE_AFTER_MS)
+    }
+
+    /** App back on screen: connects again if [pause] had let go. */
+    fun resume() {
+        handler.removeCallbacks(pauseRunnable)
+        handler.post {
+            if (!paused) return@post
+            paused = false
+            reconnectDelayMs = 1000
+            wanted?.let { AppLog.i(TAG, "App back: reconnecting"); connectInternal(it) }
+        }
+    }
+
+    private val pauseRunnable = Runnable {
+        paused = true
+        stopScanInternal()
+        handler.removeCallbacks(reconnectRunnable)
+        handler.removeCallbacks(connectTimeout)
+        handler.removeCallbacks(recheckRunnable)
+        try { gatt?.disconnect() } catch (_: Exception) {}
+        closeGatt()
+        setState(State.IDLE, null)
+        AppLog.i(TAG, "App in background: gimbal released")
+    }
+
+    private val recheckRunnable = Runnable { wanted?.let { connectInternal(it, recheck = false) } }
+
+    private fun connectInternal(address: String, recheck: Boolean = true) {
+        handler.removeCallbacks(recheckRunnable)
         val a = adapter
         if (a == null) { setState(State.ERROR, "No Bluetooth adapter"); return }
         if (!a.isEnabled) { setState(State.ERROR, "Bluetooth is off"); scheduleReconnect(); return }
@@ -162,6 +202,13 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
         val device = try { a.getRemoteDevice(address) } catch (e: IllegalArgumentException) { setState(State.ERROR, "Bad address"); return }
         // If another app already holds a connection, it shares our link and may be the one in control.
         val shared = try { manager?.getConnectedDevices(BluetoothProfile.GATT)?.any { it.address == address } == true } catch (_: Exception) { false }
+        if (shared && recheck) {
+            // Often it's only our own last connection, which Android takes a moment to drop after a restart.
+            AppLog.i(TAG, "The gimbal still has a connection, checking again in $RECHECK_MS ms")
+            _info.update { it.copy(state = State.CONNECTING, address = address, message = null) }
+            handler.postDelayed(recheckRunnable, RECHECK_MS)
+            return
+        }
         val bonded = try { device.bondState == BluetoothDevice.BOND_BONDED } catch (_: Exception) { null }
         _info.update {
             it.copy(
@@ -191,6 +238,7 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
             wanted = null
             handler.removeCallbacks(reconnectRunnable)
             handler.removeCallbacks(connectTimeout)
+            handler.removeCallbacks(recheckRunnable)
             try { gatt?.disconnect() } catch (_: Exception) {}
             closeGatt()
             setState(State.IDLE, if (forget) "Forgotten" else "Disconnected")
@@ -201,7 +249,7 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
     private val reconnectRunnable = Runnable { wanted?.let { connectInternal(it) } }
 
     private fun scheduleReconnect() {
-        if (wanted == null) return
+        if (wanted == null || paused) return
         handler.removeCallbacks(reconnectRunnable)
         handler.postDelayed(reconnectRunnable, reconnectDelayMs)
         AppLog.i(TAG, "Reconnecting in $reconnectDelayMs ms")

@@ -58,7 +58,7 @@ fun SettingsPanel(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
             }
 
             item { Section("Video") }
-            item { Choice("Resolution", VideoPreset.entries.toList(), s.video, { it.label }) { v -> set { it.copy(video = v) } } }
+            item { Choice("Resolution", VideoPreset.entries.filter { it.fps <= 30 || vm.engine.supports60 }, s.video, { it.label }) { v -> set { it.copy(video = v) } } }
             item { Toggle("Live view over Wi-Fi", "Watch and control from another phone or laptop: open the link shown on the camera screen in any browser on the same Wi-Fi or this phone's hotspot", s.liveView) { v -> set { it.copy(liveView = v) } } }
             item { Toggle("Live view in 1080p", "Sharper, a little more delay and heat (off = 720p)", s.liveViewHd) { v -> set { it.copy(liveViewHd = v, liveView = false) } } }
             item { Toggle("Better object detection (YOLO11n)", "Newer detector for things that aren't people. Runs on the GPU; off = the old EfficientDet", s.yolo) { v -> set { it.copy(yolo = v) } } }
@@ -139,7 +139,7 @@ private fun Section(title: String) {
 @Composable
 fun Toggle(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 16.dp)) {
             Text(title, color = Color.White, fontSize = 15.sp)
             if (subtitle != null) Text(subtitle, color = Color.Gray, fontSize = 12.sp)
         }

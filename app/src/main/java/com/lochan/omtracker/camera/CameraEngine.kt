@@ -377,6 +377,18 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
         next(0)
     }
 
+    /** Whether the main back camera gives apps a steady 60 fps (many phones keep it to their own camera app). */
+    val supports60: Boolean by lazy {
+        try {
+            val cm = context.getSystemService(CameraManager::class.java)
+            cm.cameraIdList.map { cm.getCameraCharacteristics(it) }
+                .firstOrNull { it.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK }
+                ?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.contains(Range(60, 60)) == true
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
     private fun supportsFps(p: ProcessCameraProvider, selector: CameraSelector, fps: Int): Boolean = try {
         val info = selector.filter(p.availableCameraInfos).firstOrNull()
         val ranges = info?.let { Camera2CameraInfo.from(it).getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES) }
@@ -887,7 +899,7 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
             return
         }
         direct = d
-        d.fps = settings.value.video.fps.takeIf { it == 30 || it == 24 } ?: 30
+        d.fps = settings.value.video.fps.takeIf { d.supportsFps(it) } ?: 30
         d.options = { b -> directOptions(b) }
         sensorOrientation = d.sensorOrientation
         d.tanHalfLong?.let { tanHalfLongBase = it }
@@ -900,7 +912,7 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
         val cfg = settings.value
         state.update {
             it.copy(bound = true, direct = true, error = null, caps = null,
-                videoLabel = if (mode.isPhoto) "Photo 4:3 · ${lens.label}" else (if (cfg.video.uhd) "4K" else "1080p") + " ${d.fps}" + (if (cfg.hevc) " HEVC" else "") + (if (lens.hidden) " · ${lens.label}" else ""))
+                videoLabel = if (mode.isPhoto) "Photo 4:3" else describe(cfg, mode, d.fps) + if (cfg.hevc) " HEVC" else "")
         }
         publishZoom(d.zoomRange.lower, d.zoomRange.upper)
         AppLog.i(TAG, "Bound $mode on ${lens.label} (camera ${lens.cameraId}, ×%.2f), zoom %.1f–%.1f".format(lens.factor, d.zoomRange.lower, d.zoomRange.upper))
@@ -1000,8 +1012,8 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
         "? (${t.message})"
     }
 
-    /** The zoom last asked for if that was just now (a slider move in progress), otherwise the camera's own. */
-    fun zoomNow(): Float = if (SystemClock.uptimeMillis() - zoomTargetAtMs < 300) zoomTarget else zoomRatio
+    /** The zoom last asked for if that was just now (a slider move in progress), otherwise the camera's own. As the user sees it. */
+    fun zoomNow(): Float = if (SystemClock.uptimeMillis() - zoomTargetAtMs < 300) zoomTarget else currentZoom()
 
     fun release() {
         try { stopRecording() } catch (_: Throwable) {}

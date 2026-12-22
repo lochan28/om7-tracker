@@ -87,11 +87,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        vm.onAppVisible(true)
         getSystemService(DisplayManager::class.java)?.registerDisplayListener(displayListener, null)
     }
 
     override fun onStop() {
         getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayListener)
+        vm.onAppVisible(false)
         super.onStop()
     }
 
@@ -100,6 +102,12 @@ class MainActivity : ComponentActivity() {
         refreshPermissions()
         hideSystemBars()
         vm.onDisplayRotation(currentRotation())
+    }
+
+    /** The system bars can come back while the app opens or after a dialog, right over the top buttons. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
