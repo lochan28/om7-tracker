@@ -30,7 +30,7 @@ if ($fromApk | Where-Object { -not (Test-Path "$models\$_") }) {
     Remove-Item $apk
 }
 
-# Mirage engine library (same version as .github/workflows/build.yml's cache key).
+# Mirage engine library: cactus-compute 4.2.7 carries engine 4.1.4, the version GitHub's build uses.
 $cactus = "$root\app\src\main\cpp\cactus"
 if (-not (Test-Path "$cactus\libcactus.a")) {
     Write-Host "Getting the Mirage engine..."
@@ -38,7 +38,7 @@ if (-not (Test-Path "$cactus\libcactus.a")) {
     if (-not $py) { throw "Python not found" }
     $venv = "$root\build\mirage-venv"
     & $py.FullName -m venv $venv
-    & "$venv\Scripts\python.exe" -m pip install --quiet "cactus-compute==4.1.4" huggingface_hub
+    & "$venv\Scripts\python.exe" -m pip install --quiet "cactus-compute==4.2.7" huggingface_hub
     if ($LASTEXITCODE -ne 0) { throw "Couldn't install cactus-compute" }
     New-Item -ItemType Directory -Force $cactus | Out-Null
     $code = @"
