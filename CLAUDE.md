@@ -1,0 +1,55 @@
+# OM Tracker: notes for Claude Code
+
+Android camera app (Kotlin, Compose) that drives a DJI Osmo Mobile 7 over BLE and tracks subjects.
+Owner: K. Lochan (beginner-friendly, casual, on a phone; keep replies short). Device: Nothing Phone (3a), Android 17.
+Repo: github.com/lochan28/om7-tracker. CI builds the APK and publishes it to the `latest` release.
+
+## Hard safety rules (never break)
+- Only motion commands plus the read-only version query go to the gimbal. Never send calibration (0x08),
+  param save/reset (0x11/0x13), suspend (0x0D), lock (0x39), mode 3 on 0x4C, firmware or other command sets.
+  `GimbalCmd.check` blocks these in code. No fuzzing.
+- Don't bypass the network allowlist with mirrors. Keep the owner's email private (commits use the
+  `lochan28@users.noreply.github.com` address).
+- Commit and push only to this repo. Commit trailer: `Co-Authored-By: Claude ... <noreply@anthropic.com>`.
+
+## Layout (app/src/main/java/com/lochan/omtracker/)
+- gimbal/: DUML over BLE (service FFF0, notify FFF4, write FFF5), button decoding (message 04/57), joystick.
+- camera/: `CameraEngine` (CameraX main path + lens list + lifecycle), `DirectCamera` (Camera2 for the selfie
+  camera, ultra-wide/tele lenses (hidden ids 2, 3) and HEVC), `FrameProcessor` (GL pipeline, preview, live-view
+  stream output).
+- tracking/: MediaPipe detectors (CPU), `YoloDetector` (LiteRT CompiledModel, GPU), NanoTrack, fingerprints,
+  `SubjectTracker`, `Mirage` (JNI to the Cactus engine, finds objects by name).
+- control/: `TrackingController`, `FramingNudge` (joystick framing while tracking), zoom, motion modes.
+- stream/: WebRTC live view (HTTP server on 8080, QR code, web joystick, `/cmd`, `/joy`, `/status`).
+- ui/: Glass UI (`GlassUi.kt`), `CameraScreen`, `MainViewModel`, Gimbal Lab (`LabScreen`), settings.
+- app/src/main/cpp/: Mirage JNI bridge (stub build if the engine isn't present).
+
+## Build and CI
+- `.github/workflows/build.yml` exports YOLO11n at build time (ultralytics to LiteRT, AGPL-3.0, not stored in git),
+  fetches the Mirage engine and weights, runs `assembleDebug testDebugUnitTest`, publishes the `latest` release.
+- No local Android SDK here: push and let CI compile. Check with `gh run list`. `gh workflow run` is blocked
+  (GraphQL); dispatch with `gh api -X POST repos/lochan28/om7-tracker/actions/workflows/<file>/dispatches -f ref=main`.
+- Kotlin needs `-Xskip-metadata-version-check` (LiteRT 2.3). Bump `versionCode`/`versionName` in app/build.gradle.kts
+  per release (now 0.10.1 / 37).
+- Debug logs: Gimbal Lab, "Copy log". The owner pastes them back; read them before guessing.
+
+## Phone facts
+- CameraX lists only camera 0 (back) and 1 (front). Hidden lenses open via Camera2: id 2 ultra-wide (x0.66),
+  id 3 tele (x1.98), 1080p on those. Apps get 8-bit SDR only, no HDR video. Main lens 4K30 max.
+- EIS is off on purpose (the tracker and gimbal need the raw view). OIS for photos is on; video OIS not explicit.
+- YOLO runs about 15-18 ms on GPU; tracking 25-30 fps. Keep heat low (ThermalPolicy).
+
+## Status (0.10.1)
+Done: joystick framing, all lenses, HEVC, Glass UI, YOLO on GPU, live view + QR + web joystick, drag-to-select
+tracking, track-by-name (Mirage), lifecycle reopen fix, tap-to-focus (focus ring, all lenses).
+Not yet tested on the phone: Mirage speed, reopen after backgrounding, front-camera joystick direction, tap-to-focus,
+joystick framing. The gimbal often failed to connect in the last log (BLE timeouts; Mimo must be closed).
+
+## Future list (owner approved, not started)
+1. Request OIS explicitly for video on the main lens, and log whether it is accepted.
+2. Subject-based focus/exposure refinements. 3. Burst stacking for photos (raw if available).
+4. Check full 50 MP mode. 5. 1080p60 and slow-mo (check high-speed modes).
+Also parked: cinema exposure + flat curve, ultrawide distortion correction, gyro/gimbal fusion, GPU video
+polish, better audio, web second-screen features (tap-to-track on the live view, overlays, zoom/lens buttons,
+last-clip download, keyboard shortcuts), Glass styling for Settings and Gimbal Lab, background tracking,
+sound/haptics design. The owner also said there are "some other things" to fix: ask what they are.
