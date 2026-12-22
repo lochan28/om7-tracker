@@ -27,7 +27,7 @@ val GroupFill = Color(0xFF1A1D22)
 val TileFill = Color(0xFF262A30)
 val SubText = Color(0xFFA9B0B8)
 
-/** Barlow, SIL Open Font License (app/licenses/Barlow-OFL.txt). */
+/** Barlow, SIL Open Font License (licenses/Barlow-OFL.txt). */
 private val Barlow = FontFamily(
     Font(R.font.barlow_medium, FontWeight.Medium),
     Font(R.font.barlow_semibold, FontWeight.SemiBold),

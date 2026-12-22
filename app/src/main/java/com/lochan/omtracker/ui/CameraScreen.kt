@@ -150,7 +150,7 @@ fun CameraScreen(vm: MainViewModel, hasCamera: Boolean, onRequestPermissions: ()
         val pickMode: (CaptureMode) -> Unit = { m ->
             if (m == ui.mode) showOptions = !showOptions else { showOptions = true; vm.setMode(m) }
         }
-        val options = showOptions && !cam.recording && ui.busyText == null && !ui.adjustFraming && (ui.mode == CaptureMode.PANO || ui.mode.isLapse)
+        val options = showOptions && !cam.recording && ui.busyText == null && !ui.adjustFraming && !ui.showPro && (ui.mode == CaptureMode.PANO || ui.mode.isLapse)
 
         // Dark towards the bottom, so the buttons read over a bright picture.
         if (!landscape) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(320.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))))
