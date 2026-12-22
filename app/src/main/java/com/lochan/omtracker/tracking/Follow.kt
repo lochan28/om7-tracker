@@ -24,9 +24,10 @@ class FollowLogic(private val freshNs: Long = 300_000_000L, private val coastNs:
     private var loneId = -1
     private var loneCount = 0
 
-    fun mode(nowNs: Long, lastSeenNs: Long): FollowMode = when {
+    /** [coast]: how long to keep turning after it (longer when it left through the side of the picture). */
+    fun mode(nowNs: Long, lastSeenNs: Long, coast: Long = coastNs): FollowMode = when {
         nowNs - lastSeenNs <= freshNs -> FollowMode.FOLLOW
-        nowNs - lastSeenNs <= freshNs + coastNs -> FollowMode.COAST
+        nowNs - lastSeenNs <= freshNs + coast -> FollowMode.COAST
         else -> FollowMode.HOLD
     }
 

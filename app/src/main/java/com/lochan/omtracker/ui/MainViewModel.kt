@@ -315,7 +315,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (!engine.startVideo()) { toast("Camera not ready"); return }
         if (_ui.value.mode == CaptureMode.DYNAMIC_ZOOM) {
             if (dolly.start(tracker.state.value)) toast("DynamicZoom on: walk toward or away from your subject")
-            else toast("DynamicZoom needs a tracked subject. Long-press one first.")
+            else toast("DynamicZoom needs a tracked subject. Hold a finger on one first.")
         }
     }
 
@@ -481,7 +481,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         tracker.setEnabled(on)
         _ui.update { it.copy(tracking = on) }
         if (on) {
-            toast(if (settings.value.subject == SubjectType.OBJECT) "Tracking on: long-press the subject" else "Tracking on: looking for a ${settings.value.subject.label.lowercase()}")
+            toast(if (settings.value.subject == SubjectType.OBJECT) "Tracking on: hold a finger on the subject" else "Tracking on: looking for a ${settings.value.subject.label.lowercase()}")
             if (!link.isReady) toast("Tracking on, but the gimbal isn't connected")
         } else {
             toast("Tracking off")
@@ -490,12 +490,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onPreviewTap(nx: Float, ny: Float, viewX: Float, viewY: Float) {
         if (_ui.value.adjustFraming) { setFraming(nx, ny); return }
-        if (tracker.enabled) {
-            tracker.tapAt(nx, ny)
-            _ui.update { it.copy(tracking = true) }
-        } else {
-            engine.tapFocus(nx, ny, previewRef?.get(), viewX, viewY)
-        }
+        // While tracking, a quick tap does nothing: changing subject takes a hold (see PreviewOverlay).
+        if (!tracker.enabled) engine.tapFocus(nx, ny, previewRef?.get(), viewX, viewY)
     }
 
     /** A box dragged on the preview: track that area (frame coordinates, 0–1). */

@@ -88,6 +88,7 @@ class SubjectTracker(private val context: Context, private val settings: Setting
     @Volatile private var canPose = false
 
     // ---- tracker thread
+    private var exiting = false
     private enum class Kind { PERSON, FACE, PET, OBJECT }
     private enum class Purpose { GALLERY, CHECK, CANDIDATE }
     private class Crop(val id: Int, val box: NRect, val purpose: Purpose)
@@ -95,8 +96,10 @@ class SubjectTracker(private val context: Context, private val settings: Setting
         val tNs: Long, val head: FloatArray, val thX: Float, val thY: Float, val w: Int, val h: Int,
         val objects: Boolean, val faces: Boolean, val crops: List<Crop>, val poseBox: NRect?,
         val gestures: Boolean, val tap: FloatArray?, val palm: FloatArray?, val bodyPrint: Boolean, val epoch: Int,
+        /** Unnamed things: check this box, or (with [look]) search the whole picture for it. */
+        val spot: NRect?, val look: Boolean,
     )
-    private class Result(val job: Job, val objects: List<Det>?, val faces: List<Det>?, val prints: List<Pair<Crop, Fingerprint>>, val head: FloatArray?)
+    private class Result(val job: Job, val objects: List<Det>?, val faces: List<Det>?, val prints: List<Pair<Crop, Fingerprint>>, val head: FloatArray?, val spot: Pair<NRect, Fingerprint>?)
 
     private var cameraEpoch = 0 // goes up with each front/back switch
     private var nano: NanoTracker? = null
@@ -139,6 +142,16 @@ class SubjectTracker(private val context: Context, private val settings: Setting
     /** Aim point inside the chosen body box (0..1 across, 0..1 down) from the linked face or the pose. */
     private var aimRel: FloatArray? = null
     private var aimRelNs = 0L
+    private var aimSource = AIM_BOX
+    private val glide = AimGlide()
+    private val finder = PatchFinder()
+    /** NanoTrack boxes in a row that were too far from the prediction to believe. */
+    private var leaps = 0
+    private var spotRequest: NRect? = null
+    private var lastRememberNs = 0L
+    private var lastLookNs = 0L
+    private var spotSeen: WBox? = null
+    private var lastModeNs = 0L
     private var displayDets: List<Det> = emptyList()
     private var displayDetsNs = 0L
     private var note: String? = null
@@ -150,8 +163,9 @@ class SubjectTracker(private val context: Context, private val settings: Setting
     private var lastStatsNs = 0L
     private var statsFrames = 0
     private var statsResults = 0
-    private val fx = OneEuro(1.2f, 0.8f)
-    private val fy = OneEuro(1.2f, 0.8f)
+    // Steady when still, quick when moving (positions are 0–1 across the picture, so speeds are small numbers).
+    private val fx = OneEuro(1.5f, 5f)
+    private val fy = OneEuro(1.5f, 5f)
     private var clockBase = -1 // 0: System.nanoTime, 1: elapsedRealtimeNanos
 
     // ---------------------------------------------------------------- public controls (any thread)
@@ -260,7 +274,7 @@ class SubjectTracker(private val context: Context, private val settings: Setting
 
     private fun startSearch(cfg: AppSettings) {
         status = TrackStatus.SEARCHING
-        note = if (cfg.subject == SubjectType.OBJECT) "Long-press the subject to track it" else "Looking for a ${cfg.subject.label.lowercase()}…"
+        note = if (cfg.subject == SubjectType.OBJECT) "Hold a finger on the subject to track it" else "Looking for a ${cfg.subject.label.lowercase()}…"
     }
 
     private fun resetSubject() {
@@ -273,6 +287,12 @@ class SubjectTracker(private val context: Context, private val settings: Setting
         faceGallery.clear()
         objGallery.clear()
         aimRel = null
+        glide.reset()
+        finder.clear()
+        leaps = 0
+        spotRequest = null
+        spotSeen = null
+        lastRememberNs = 0L
         verifyPending = false
         contested = false
         lastBodyNs = 0L
@@ -338,7 +358,29 @@ class SubjectTracker(private val context: Context, private val settings: Setting
         // Objects don't swap places with look-alikes the way people do: a confident NanoTrack keeps them through an overlap.
         val solid = (kind == Kind.OBJECT || kind == Kind.PET) && score >= 0.55f
         if (score < 0.35f || ((tNs < contestUntilNs || verifyPending) && !solid)) return
+        val unnamed = chosenLabel == "object"
+        // Lost for a while: NanoTrack only looks around its last spot and may sit on background by now.
+        if (unnamed && mode == FollowMode.HOLD && tNs - lastDetNs > 2_000_000_000L) return
         val o = Obs(toWorld(nb, head, thX, thY), nb, score, t.label, tNs)
+        t.predictTo(tNs)
+        if (Leap.isLeap(t.box(), o.box)) {
+            // Don't swing after it. If it keeps saying so, find out what's there.
+            if (++leaps == 4) {
+                AppLog.d(TAG, "NanoTrack jumped away from #$chosen: checking before following")
+                if (unnamed) spotRequest = nb
+                else if (tNs - lastDetNs < 500_000_000L) pendingNanoInit = true
+                else verifyPending = true
+            }
+            if (leaps >= 20) leaps = 0
+            return
+        }
+        leaps = 0
+        if (unnamed && mode == FollowMode.FOLLOW && score >= 0.7f && tNs - lastRememberNs > 1_000_000_000L &&
+            nb.l > 0.01f && nb.t > 0.01f && nb.r < 0.99f && nb.b < 0.99f
+        ) {
+            lastRememberNs = tNs
+            finder.remember(bmp, nb)
+        }
         t.correct(o, TrackManager.trackerNoise(o.box), 0.03f) // NanoTrack moves the box; the detector sizes it
         lastNanoNs = tNs
         nanoBox = o.box
@@ -358,7 +400,17 @@ class SubjectTracker(private val context: Context, private val settings: Setting
         // confirms them (the face detector misses heads turned to the side).
         val confirmedNs = if (kind == Kind.FACE) max(lastDetNs, lastBodyNs) else lastDetNs
         val seen = if (!verifyPending && tNs - confirmedNs <= confirm) max(lastDetNs, lastNanoNs) else lastDetNs
-        val m = follow.mode(tNs, seen)
+        val t = tm.get(chosen)
+        // Walked out of the side of the picture: keep turning after it a little longer, slowing down gently.
+        val exited = t != null && Exit.leftFrame(t.last.img, t.kx.v)
+        if (exited) exiting = true else if (mode == FollowMode.FOLLOW) exiting = false
+        val m = if (exiting) follow.mode(tNs, seen, Exit.COAST_NS) else follow.mode(tNs, seen)
+        if (exiting && m == FollowMode.COAST && tNs - seen > Exit.FULL_SPEED_NS) {
+            val k = Exit.slowing(((tNs - lastModeNs) / 1e9f).coerceIn(0f, 0.2f))
+            t?.kx?.slow(k)
+            t?.ky?.slow(k)
+        }
+        lastModeNs = tNs
         if (m != mode) {
             when (m) {
                 FollowMode.FOLLOW -> AppLog.i(TAG, "Following #$chosen")
@@ -378,8 +430,8 @@ class SubjectTracker(private val context: Context, private val settings: Setting
         }
         status = if (m == FollowMode.HOLD) TrackStatus.LOST else TrackStatus.TRACKING
         note = if (m == FollowMode.HOLD) "Lost sight: holding still and looking" else null
-        if (m == FollowMode.HOLD && chosenLabel == "object" && tNs - holdSinceNs > 8_000_000_000L) {
-            stopAll(TrackStatus.SEARCHING, "Lost it. Long-press the subject again.")
+        if (m == FollowMode.HOLD && chosenLabel == "object" && tNs - holdSinceNs > 30_000_000_000L) {
+            stopAll(TrackStatus.SEARCHING, "Lost it. Hold a finger on the subject again.")
         }
     }
 
@@ -444,6 +496,7 @@ class SubjectTracker(private val context: Context, private val settings: Setting
         if (dets != null) noteMisses(id, dets, matched, j)
         if (kind == Kind.PERSON) linkAim(r, matched)
         onPrints(r)
+        onSpot(r)
         if (cfg.subject == SubjectType.PERSON) closeUp(r, matched)
     }
 
@@ -493,16 +546,51 @@ class SubjectTracker(private val context: Context, private val settings: Setting
             if (face != null) {
                 val ex = face.box.cx
                 val ey = face.box.t + 0.4f * face.box.h
-                aimRel = floatArrayOf(((ex - body.l) / body.w).coerceIn(0f, 1f), ((ey - body.t) / body.h).coerceIn(0f, 1f))
-                aimRelNs = j.tNs
+                setAim(((ex - body.l) / body.w).coerceIn(0f, 1f), ((ey - body.t) / body.h).coerceIn(0f, 1f), AIM_FACE_LINK, j.tNs)
                 return
             }
         }
         val hp = r.head ?: return
         val pb = j.poseBox ?: return
-        if (j.tNs - aimRelNs < 600_000_000L) return // a face link is fresher
-        aimRel = floatArrayOf(((hp[0] - pb.l) / pb.w).coerceIn(0f, 1f), ((hp[1] - pb.t) / pb.h).coerceIn(0f, 1f))
-        aimRelNs = j.tNs
+        if (aimSource == AIM_FACE_LINK && j.tNs - aimRelNs < 600_000_000L) return // a face link is fresher
+        setAim(((hp[0] - pb.l) / pb.w).coerceIn(0f, 1f), ((hp[1] - pb.t) / pb.h).coerceIn(0f, 1f), AIM_POSE, j.tNs)
+    }
+
+    private fun setAim(x: Float, y: Float, from: Int, tNs: Long) {
+        val old = aimRel
+        // Same source: ease toward the new spot (single detections wobble).
+        aimRel = if (old != null && from == aimSource && tNs - aimRelNs < 1_000_000_000L) {
+            floatArrayOf(old[0] + 0.5f * (x - old[0]), old[1] + 0.5f * (y - old[1]))
+        } else floatArrayOf(x, y)
+        aimSource = from
+        aimRelNs = tNs
+    }
+
+    /** Unnamed things: is what NanoTrack or the picture search came up with really the subject? */
+    private fun onSpot(r: Result) {
+        val (img, fp) = r.spot ?: run {
+            if (r.job.look) spotSeen = null
+            return
+        }
+        val j = r.job
+        if (chosen == null || chosenLabel != "object") return
+        if (j.look && mode != FollowMode.HOLD) return // already back
+        val s = objGallery.best(fp)
+        val box = toWorld(img, j.head, j.thX, j.thY)
+        AppLog.d(TAG, "Is this #$chosen? match %.2f at (%.2f, %.2f)".format(s, img.cx, img.cy))
+        if (s < SPOT_MATCH) {
+            spotSeen = null
+            return
+        }
+        // Found by searching: it must be in the same place twice before the gimbal moves.
+        val before = spotSeen
+        if (j.look && (before == null || before.distance(box) > 1f)) {
+            spotSeen = box
+            return
+        }
+        spotSeen = null
+        follow.reset()
+        switchKind(Kind.OBJECT, Det(img, "object", s), j, "Found it again (match %.2f)".format(s))
     }
 
     // ---- fingerprints
@@ -758,7 +846,12 @@ class SubjectTracker(private val context: Context, private val settings: Setting
         val poseBox = if (active && kind == Kind.PERSON && mode == FollowMode.FOLLOW && canPose && rates.poseMs >= 0 &&
             tNs - lastPoseNs >= rates.poseMs * 1_000_000L && tNs - aimRelNs > 600_000_000L
         ) chosenImage(head, thX, thY)?.also { lastPoseNs = tNs } else null
-        if (!objects && !faces && crops.isEmpty() && poseBox == null && !dueGestures) return
+        val spot = if (active) spotRequest else null
+        val look = active && spot == null && chosenLabel == "object" && mode == FollowMode.HOLD && nano != null &&
+            tNs - lastLookNs >= max(rates.embedMs / 2, 500L) * 1_000_000L
+        if (!objects && !faces && crops.isEmpty() && poseBox == null && !dueGestures && spot == null && !look) return
+        spotRequest = null
+        if (look) lastLookNs = tNs
 
         if (tap != null) tapRequest = null
         if (palm != null) palmRequest = null
@@ -769,7 +862,7 @@ class SubjectTracker(private val context: Context, private val settings: Setting
         Canvas(wb).drawBitmap(bmp, 0f, 0f, null)
         val job = Job(
             tNs, head, thX, thY, bmp.width, bmp.height, objects, faces, crops, poseBox,
-            dueGestures, tap, palm, kind == Kind.PERSON, cameraEpoch,
+            dueGestures, tap, palm, kind == Kind.PERSON, cameraEpoch, spot, look,
         )
         workerBusy = true
         worker.execute { runJob(job, wb) }
@@ -831,7 +924,12 @@ class SubjectTracker(private val context: Context, private val settings: Setting
                 workerTimings = d.timings()
                 workerStatus = d.status
             }
-            results.add(Result(j, objects, faces, prints, head))
+            val spot = (j.spot ?: if (j.look) finder.find(bmp) else null)?.let { b ->
+                val px = IntArray(bmp.width * bmp.height)
+                bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+                b to fingerprint(d, image, px, bmp.width, bmp.height, b, false)
+            }
+            results.add(Result(j, objects, faces, prints, head, spot))
         } catch (t: Throwable) {
             AppLog.e(TAG, "Worker step failed", t)
         } finally {
@@ -927,8 +1025,10 @@ class SubjectTracker(private val context: Context, private val settings: Setting
                 kind == Kind.FACE -> b.t + 0.4f * b.h // the eyes
                 else -> b.cy
             }
-            ax = fx.filter(rawX, tNs)
-            ay = fy.filter(rawY, tNs)
+            val from = if (rel != null) aimSource else if (kind == Kind.FACE) AIM_FACE else AIM_BOX
+            val g = glide.step(rawX, rawY, from, tNs)
+            ax = fx.filter(g[0], tNs)
+            ay = fy.filter(g[1], tNs)
             vx = t.kx.v
             vy = t.ky.v
             conf = t.last.score
@@ -1034,6 +1134,13 @@ class SubjectTracker(private val context: Context, private val settings: Setting
 
     companion object {
         private const val TAG = "Tracker"
+        // Where the aim point comes from (AimGlide smooths the change-over).
+        private const val AIM_BOX = 0
+        private const val AIM_FACE_LINK = 1
+        private const val AIM_POSE = 2
+        private const val AIM_FACE = 3
+        /** Fingerprint score to accept a place found by searching. */
+        private const val SPOT_MATCH = 0.55f
         val PETS = setOf("cat", "dog", "bird", "horse", "sheep", "cow")
     }
 }

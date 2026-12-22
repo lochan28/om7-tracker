@@ -3,6 +3,7 @@ package com.lochan.omtracker.tracking
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /*
  * Multi-subject tracking in world angles (pure Kotlin, unit-tested).
@@ -69,6 +70,15 @@ class Kalman1D(x0: Float, v0: Float = 0f, posVar: Float = 4f, velVar: Float = 90
         pvv = nvv
     }
 
+    /** How far off the prediction a measured [z] is, in standard deviations (signed). */
+    fun surprise(z: Float, r: Float): Float = (z - x) / sqrt(pxx + r)
+
+    /** Slows down by [k] (0..1), for coasting. */
+    fun slow(k: Float) {
+        v *= k
+        pxv *= k
+    }
+
     /** Forget the speed (used when a subject has been out of sight for a while: it may have stopped). */
     fun stopMoving() {
         v = 0f
@@ -108,12 +118,15 @@ class Track(val id: Int, first: Obs, private val q: Float) {
         internal set
     val label: String get() = last.label
     val confirmed: Boolean get() = hits >= 2
+    /** Running average of how far sightings land from the prediction (in expected-error units, signed). */
+    private var missX = 0f
+    private var missY = 0f
 
     fun predictTo(t: Long) {
         val dt = (t - tNs) / 1e9f
         if (dt > 0f) {
-            kx.predict(dt, q)
-            ky.predict(dt, q)
+            kx.predict(dt, q * agility(missX))
+            ky.predict(dt, q * agility(missY))
             tNs = t
         }
     }
@@ -143,9 +156,14 @@ class Track(val id: Int, first: Obs, private val q: Float) {
         if (gap > REANCHOR_GAP_S) {
             val vx = ((o.box.x - last.box.x) / gap).coerceIn(-150f, 150f) * 0.5f
             val vy = ((o.box.y - last.box.y) / gap).coerceIn(-150f, 150f) * 0.5f
+            missX = 0f
+            missY = 0f
             kx.reset(zx, vx)
             ky.reset(zy, vy)
         } else {
+            // Off to the same side again and again = the subject sped up, slowed or turned: let the speed catch up fast.
+            missX += 0.3f * (kx.surprise(zx, r) - missX)
+            missY += 0.3f * (ky.surprise(zy, r) - missY)
             kx.update(zx, r)
             ky.update(zy, r)
         }
@@ -161,6 +179,9 @@ class Track(val id: Int, first: Obs, private val q: Float) {
 
     companion object {
         const val REANCHOR_GAP_S = 0.35f
+
+        /** How much more the filter lets the speed change: 1 (steady) up to 12 (predictions keep missing one way). */
+        fun agility(miss: Float) = 1f + 11f * ((abs(miss) - 0.25f) / 0.6f).coerceIn(0f, 1f)
     }
 }
 

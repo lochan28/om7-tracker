@@ -11,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -192,6 +191,9 @@ private fun frameAspect(t: TargetState, mode: CaptureMode, landscape: Boolean): 
 
 // ---------------------------------------------------------------- overlay
 
+/** How long to hold a finger on the picture before it can pick a subject. */
+private const val HOLD_MS = 500L
+
 @Composable
 private fun PreviewOverlay(vm: MainViewModel, ui: MainViewModel.UiState, target: TargetState, settings: AppSettings, aspect: Float, mirror: Boolean) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -214,17 +216,38 @@ private fun PreviewOverlay(vm: MainViewModel, ui: MainViewModel.UiState, target:
         Canvas(
             Modifier
                 .fillMaxSize()
-                // One finger dragged: draw a box to track (like DJI Mimo). Two fingers: pinch to zoom.
+                // Picking a subject needs a deliberate hold: after HOLD_MS the phone buzzes, then lifting picks what's
+                // under the finger and sliding draws a box. A slide before the buzz does nothing. A quick tap only
+                // focuses (tracking off). Two fingers at any time: pinch to zoom.
                 .pointerInput(mapper, adjust) {
-                    if (adjust) return@pointerInput
+                    if (adjust) {
+                        detectDragGestures { change, _ ->
+                            mapper.toFrame(change.position)?.let { vm.setFraming(it.x, it.y) }
+                        }
+                        return@pointerInput
+                    }
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val start = down.position
-                        var drawing = false
+                        val slop = viewConfiguration.touchSlop
+                        val readyAt = SystemClock.uptimeMillis() + HOLD_MS
+                        var ready = false   // held long enough, buzzed
+                        var ignore = false  // moved too early
                         var pinched = false
-                        do {
-                            val ev = awaitPointerEvent()
+                        var drawing = false
+                        sel = null
+                        while (true) {
+                            val ev = if (ready || ignore || pinched) awaitPointerEvent() else {
+                                val left = readyAt - SystemClock.uptimeMillis()
+                                if (left > 0) withTimeoutOrNull(left) { awaitPointerEvent() } else null
+                            }
+                            if (ev == null) {
+                                ready = true
+                                Feel.ready(view)
+                                continue
+                            }
                             val pressed = ev.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
                             if (pressed.size >= 2) {
                                 pinched = true
                                 drawing = false
@@ -232,47 +255,39 @@ private fun PreviewOverlay(vm: MainViewModel, ui: MainViewModel.UiState, target:
                                 val z = ev.calculateZoom()
                                 if (z != 1f) vm.engine.zoomBy(z)
                                 ev.changes.forEach { it.consume() }
-                            } else if (pressed.size == 1 && !pinched) {
+                            } else if (!pinched) {
                                 val p = pressed[0].position
-                                if (!drawing && (p - start).getDistance() > viewConfiguration.touchSlop * 2f) {
-                                    drawing = true
-                                    Feel.tick(view)
-                                }
-                                if (drawing) {
-                                    sel = androidx.compose.ui.geometry.Rect(minOf(start.x, p.x), minOf(start.y, p.y), maxOf(start.x, p.x), maxOf(start.y, p.y))
+                                val moved = (p - start).getDistance()
+                                if (!ready) {
+                                    if (moved > slop) ignore = true
+                                } else {
+                                    if (moved > slop * 2f) drawing = true
+                                    if (drawing) sel = androidx.compose.ui.geometry.Rect(minOf(start.x, p.x), minOf(start.y, p.y), maxOf(start.x, p.x), maxOf(start.y, p.y))
                                     pressed[0].consume()
                                 }
                             }
-                        } while (ev.changes.any { it.pressed })
+                        }
                         val box = sel
                         sel = null
-                        if (drawing && box != null && box.width > 24f && box.height > 24f) {
-                            val rr = mapper.rect
-                            fun inside(o: Offset) = Offset(o.x.coerceIn(rr.left, rr.right - 1f), o.y.coerceIn(rr.top, rr.bottom - 1f))
-                            val a = mapper.toFrame(inside(box.topLeft))
-                            val b = mapper.toFrame(inside(box.bottomRight))
-                            if (a != null && b != null) {
-                                Feel.confirm(view)
-                                vm.onPreviewBox(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y))
+                        when {
+                            pinched || ignore -> Unit
+                            !ready -> if (!trackingNow) mapper.toFrame(start)?.let {
+                                vm.onPreviewTap(it.x, it.y, start.x, start.y)
+                                ring = start to ((ring?.second ?: 0) + 1)
+                                Feel.tick(view)
                             }
-                        }
-                    }
-                }
-                .pointerInput(mapper, adjust) {
-                    if (adjust) {
-                        detectDragGestures { change, _ ->
-                            mapper.toFrame(change.position)?.let { vm.setFraming(it.x, it.y) }
-                        }
-                    } else {
-                        detectTapGestures(
-                            onTap = { o ->
-                                mapper.toFrame(o)?.let {
-                                    vm.onPreviewTap(it.x, it.y, o.x, o.y)
-                                    if (!trackingNow) { ring = o to ((ring?.second ?: 0) + 1); Feel.tick(view) }
+                            drawing -> if (box != null && box.width > 24f && box.height > 24f) {
+                                val rr = mapper.rect
+                                fun inside(o: Offset) = Offset(o.x.coerceIn(rr.left, rr.right - 1f), o.y.coerceIn(rr.top, rr.bottom - 1f))
+                                val a = mapper.toFrame(inside(box.topLeft))
+                                val b = mapper.toFrame(inside(box.bottomRight))
+                                if (a != null && b != null) {
+                                    Feel.confirm(view)
+                                    vm.onPreviewBox(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y))
                                 }
-                            },
-                            onLongPress = { o -> mapper.toFrame(o)?.let { vm.onPreviewLongPress(it.x, it.y) } },
-                        )
+                            }
+                            else -> mapper.toFrame(start)?.let { vm.onPreviewLongPress(it.x, it.y) }
+                        }
                     }
                 },
         ) {

@@ -32,7 +32,7 @@ A camera app for the **DJI Osmo Mobile 7** on a **Nothing Phone (3a)**: 4K recor
    2. **Test moves:** point the camera at something with detail and tap **Auto direction check**. The gimbal moves a little right, left, up and down while the camera watches, and the app sets the directions itself (when the camera turns right, the scene slides left). The first time you tap Track it runs this check automatically. The manual `10°/s ▶` buttons are still there if you want to see it for yourself.
    3. **Gimbal buttons:** on an **Osmo Mobile 7** they work straight away (its layout is built in). Record button = photo / start-stop recording, trigger once = tracking on/off, switch once = front/back camera, switch three times = photo/video, zoom slider like in DJI Mimo (a quick push = next zoom stop, e.g. 1× ↔ 2×; hold = smooth zoom that speeds up the longer you hold; the OM 7 reports holds and quick pushes itself, and a light and a full push look the same). Double/triple trigger presses and holds (recentre, turn around, lock), a double switch press (portrait/landscape), and the M button are handled by the gimbal itself. While tracking, the joystick also slides where the subject sits in the frame (stick right = subject drifts left, up = down; Settings → Joystick framing). The Lens button cycles the lenses the phone offers to apps. Other gimbals: tap **Set up buttons** and do what the card says (about a minute) so the app learns what each control sends.
    4. **STOP** (top right) halts all motion at any time. The gimbal's own power button always works too.
-4. Back on the camera screen: tap **Track** (or long-press a subject), then record.
+4. Back on the camera screen: tap **Track** (or hold a finger on a subject for half a second until the phone buzzes, then let go, or slide to draw a box), then record.
 
 **Gimbal connects but doesn't move?** Gimbal Lab card 0 walks through it: force-stop DJI Mimo (it can stay
 connected in the background and share the link), forget the gimbal in the phone's Bluetooth settings, reset the
@@ -46,7 +46,7 @@ If anything misbehaves: Gimbal Lab → **Export & share log**, and send the file
 
 | Mimo feature | Here | Notes |
 | --- | --- | --- |
-| ActiveTrack (person, face, pet, any object) | Yes | MediaPipe detector + OpenCV NanoTrack; long-press any subject |
+| ActiveTrack (person, face, pet, any object) | Yes | MediaPipe detector + OpenCV NanoTrack; hold a finger on any subject |
 | Gimbal buttons (record, trigger, switch, zoom slider) | Yes | After **Set up buttons** in Gimbal Lab |
 | Gesture control (palm = track, V = record) | Yes | Settings → Gesture control |
 | Framing position | Yes | **Frame** button, drag the crosshair |

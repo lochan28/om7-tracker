@@ -65,6 +65,8 @@ fun Modifier.glass(shape: Shape = RoundedCornerShape(28.dp), fill: Color = Glass
 
 object Feel {
     fun tick(v: View) { v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+    /** Held long enough: you can pick now. Stronger than a tick. */
+    fun ready(v: View) { v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
     fun tap(v: View) { v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) }
     fun confirm(v: View) {
         if (android.os.Build.VERSION.SDK_INT >= 30) v.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
