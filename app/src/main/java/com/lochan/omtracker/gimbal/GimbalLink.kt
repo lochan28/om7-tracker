@@ -48,6 +48,9 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
     companion object {
         private const val TAG = "BLE"
         private const val PAUSE_AFTER_MS = 5_000L
+        private const val RESUME_TIMEOUT_MS = 5_000L
+        /** Long tries with short breaks: the gimbal is only listening now and then after a connection ends. */
+        private const val CONNECT_TIMEOUT_MS = 25_000L
         private const val RECHECK_MS = 2_500L
         val SERVICE: UUID = uuid16(0xFFF0)
         val NOTIFY: UUID = uuid16(0xFFF4)
@@ -86,6 +89,7 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
     private var reconnectDelayMs = 1000L
     private var scanning = false
     private var paused = false
+    private var hushing = false
 
     val isReady: Boolean get() = _info.value.state == State.READY
     val bluetoothOn: Boolean get() = adapter?.isEnabled == true
@@ -159,23 +163,31 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
     }
 
     /**
-     * App in the background: lets go of the gimbal after [PAUSE_AFTER_MS] (a quick trip to another app keeps the
-     * link). Android freezes background apps, and the gimbal's steady stream of messages would then pile up until
-     * Android shuts the app down.
+     * App in the background: after [PAUSE_AFTER_MS], asks the gimbal to stop its steady stream of messages but keeps
+     * the connection. Android freezes background apps, and the messages would pile up until it shuts the app down.
+     * Letting go completely isn't an option: the gimbal then took one to six minutes to accept a new connection.
      */
     fun pause() {
         handler.removeCallbacks(pauseRunnable)
         handler.postDelayed(pauseRunnable, PAUSE_AFTER_MS)
     }
 
-    /** App back on screen: connects again if [pause] had let go. */
+    /** App back on screen: turns the messages on again, or reconnects if the link was lost meanwhile. */
     fun resume() {
         handler.removeCallbacks(pauseRunnable)
         handler.post {
             if (!paused) return@post
             paused = false
             reconnectDelayMs = 1000
-            wanted?.let { AppLog.i(TAG, "App back: reconnecting"); connectInternal(it) }
+            val g = gatt
+            if (g == null) {
+                wanted?.let { AppLog.i(TAG, "App back: reconnecting"); connectInternal(it) }
+                return@post
+            }
+            AppLog.i(TAG, "App back: still connected, listening again")
+            handler.removeCallbacks(connectTimeout)
+            handler.postDelayed(connectTimeout, RESUME_TIMEOUT_MS)
+            if (!hushing) subscribe(g) // otherwise [hushNext] does it as soon as its write is through
         }
     }
 
@@ -185,10 +197,51 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
         handler.removeCallbacks(reconnectRunnable)
         handler.removeCallbacks(connectTimeout)
         handler.removeCallbacks(recheckRunnable)
-        try { gatt?.disconnect() } catch (_: Exception) {}
-        closeGatt()
-        setState(State.IDLE, null)
-        AppLog.i(TAG, "App in background: gimbal released")
+        val g = gatt
+        if (g != null && isReady) {
+            setState(State.SETTING_UP, null) // nothing is sent from here on
+            writeQueue.clear()
+            hushing = true
+            notifyQueue.clear()
+            notifyQueue.addAll(notifiers(g))
+            // This alone keeps the messages away from the app; telling the gimbal to stop also saves battery.
+            notifyQueue.forEach { g.setCharacteristicNotification(it, false) }
+            try { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED) } catch (_: Exception) {}
+            handler.postDelayed(hushRunnable, 300) // after the last command has gone out
+        } else {
+            closeGatt()
+            setState(State.IDLE, null)
+            AppLog.i(TAG, "App in background: stopped connecting")
+        }
+    }
+
+    private val hushRunnable = Runnable { gatt?.let { hushNext(it) } }
+
+    private fun hushNext(g: BluetoothGatt) {
+        if (!paused) { hushing = false; subscribe(g); return } // the app came back in the middle of it
+        val c = notifyQueue.removeFirstOrNull()
+        if (c == null) {
+            hushing = false
+            AppLog.i(TAG, "App in background: gimbal connected but quiet")
+            return
+        }
+        val d = c.getDescriptor(CCCD)
+        if (d == null || !writeDescriptorCompat(g, d, BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)) hushNext(g)
+    }
+
+    /** Only FFF4 (and FFF5 if it can notify), like the projects that move an OM 7P. FFF3 is opt-in. */
+    private fun notifiers(g: BluetoothGatt): List<BluetoothGattCharacteristic> {
+        val mask = BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE
+        val wantedIds = setOfNotNull(NOTIFY, WRITE, FFF3.takeIf { listenFff3() })
+        return g.getService(SERVICE)?.characteristics?.filter { (it.properties and mask) != 0 && it.uuid in wantedIds } ?: emptyList()
+    }
+
+    private fun subscribe(g: BluetoothGatt) {
+        try { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) } catch (_: Exception) {}
+        notifyQueue.clear()
+        notifyQueue.addAll(notifiers(g))
+        AppLog.i(TAG, "Subscribing to " + notifyQueue.joinToString { short(it.uuid) })
+        enableNextNotification(g)
     }
 
     private val recheckRunnable = Runnable { wanted?.let { connectInternal(it, recheck = false) } }
@@ -220,7 +273,7 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
         if (shared) AppLog.w(TAG, "Another app already has a connection to the gimbal — probably DJI Mimo running in the background")
         gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, handler)
         handler.removeCallbacks(connectTimeout)
-        handler.postDelayed(connectTimeout, 15_000)
+        handler.postDelayed(connectTimeout, CONNECT_TIMEOUT_MS)
     }
 
     private val connectTimeout = Runnable {
@@ -253,7 +306,7 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
         handler.removeCallbacks(reconnectRunnable)
         handler.postDelayed(reconnectRunnable, reconnectDelayMs)
         AppLog.i(TAG, "Reconnecting in $reconnectDelayMs ms")
-        reconnectDelayMs = (reconnectDelayMs * 2).coerceAtMost(15_000)
+        reconnectDelayMs = (reconnectDelayMs * 2).coerceAtMost(3_000)
     }
 
     private val gattCallback = object : BluetoothGattCallback() {
@@ -275,7 +328,6 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
             mtu = if (status == BluetoothGatt.GATT_SUCCESS) newMtu else 23
             _info.update { it.copy(mtu = mtu) }
             AppLog.i(TAG, "MTU $mtu (status $status)")
-            g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
             if (!g.discoverServices()) setState(State.ERROR, "Service discovery failed to start")
         }
 
@@ -291,18 +343,12 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
             AppLog.i(TAG, "Services: " + g.services.joinToString { short(it.uuid) })
             writeChar = svc.getCharacteristic(WRITE)
                 ?: svc.characteristics.firstOrNull { (it.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0 }
-            notifyQueue.clear()
-            // Only FFF4 (and FFF5 if it can notify), like the projects that move an OM 7P. FFF3 is opt-in.
-            val notifyMask = BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE
-            val subscribe = setOfNotNull(NOTIFY, WRITE, FFF3.takeIf { listenFff3() })
-            svc.characteristics.filter { (it.properties and notifyMask) != 0 && it.uuid in subscribe }.forEach { notifyQueue.addLast(it) }
-            AppLog.i(TAG, "Subscribing to " + notifyQueue.joinToString { short(it.uuid) })
-            enableNextNotification(g)
+            subscribe(g)
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
             AppLog.d(TAG, "Notifications on ${short(d.characteristic.uuid)} (status $status)")
-            enableNextNotification(g)
+            if (hushing) hushNext(g) else enableNextNotification(g)
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
@@ -404,6 +450,9 @@ class GimbalLink(private val context: Context, private val listenFff3: () -> Boo
     // ---------------------------------------------------------------- helpers
 
     private fun closeGatt() {
+        handler.removeCallbacks(hushRunnable)
+        hushing = false
+        try { gatt?.disconnect() } catch (_: Exception) {} // also calls off a connection still being made
         try { gatt?.close() } catch (_: Exception) {}
         gatt = null
         writeChar = null

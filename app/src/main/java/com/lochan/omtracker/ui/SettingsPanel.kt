@@ -51,7 +51,7 @@ fun SettingsPanel(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
     Surface(Modifier.fillMaxSize(), color = Color(0xF20E1013)) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item {
-                Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(top = topSafe() + 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Settings", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White) }
                 }

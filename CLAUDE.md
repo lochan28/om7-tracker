@@ -32,7 +32,7 @@ Repo: github.com/lochan28/om7-tracker. CI builds the APK and publishes it to the
 - In the cloud there's no Android SDK: push and let CI compile. Check with `gh run list`. `gh workflow run` is blocked
   (GraphQL); dispatch with `gh api -X POST repos/lochan28/om7-tracker/actions/workflows/<file>/dispatches -f ref=main`.
 - Kotlin needs `-Xskip-metadata-version-check` (LiteRT 2.3). Bump `versionCode`/`versionName` in app/build.gradle.kts
-  per release (now 0.13.1 / 45).
+  per release (now 0.13.2 / 46).
 - Debug logs: Gimbal Lab, "Copy log". The owner pastes them back; read them before guessing.
 
 ## Phone facts
@@ -41,7 +41,7 @@ Repo: github.com/lochan28/om7-tracker. CI builds the APK and publishes it to the
 - EIS is off on purpose (the tracker and gimbal need the raw view). OIS for photos is on; video OIS not explicit.
 - YOLO runs about 15-18 ms on GPU; tracking 25-30 fps. Keep heat low (ThermalPolicy).
 
-## Status (0.13.1)
+## Status (0.13.2)
 Done: joystick framing, all lenses, HEVC, Glass UI, YOLO on GPU, live view + QR + web joystick, drag-to-select
 tracking, track-by-name (Mirage), lifecycle reopen fix, tap-to-focus (focus ring, all lenses).
 Checked on the phone (0.13.0): gallery, photo and video on both cameras, camera switch without the flash (0.10.2), zoom stops, tap-to-focus.
@@ -56,9 +56,14 @@ page, stale viewers dropped, never call WebRTC while holding the `peers` lock), 
 (when not tracking, the gimbal moves by its own stick and the app has no say). 0.13.0, tracking more like DJI's: `Framing` (Original = stay where
 the subject was when tracking started, default; Centred; Centre button restores), `FollowSlack` (less slack on the move and
 when zoomed in), quicker checks when looking for a lost subject, speeds named Slow/Medium/Fast. The gimbal often failed to connect in the last log (BLE timeouts; Mimo must be closed).
-0.13.1, fixes from the phone test (not checked on the phone yet): crash when the app is left while a lens opens; the gimbal link is let go 5 s after the
-app leaves the screen (`GimbalLink.pause/resume`), because Android killed the frozen app when gimbal messages piled up; pinch and slider zoom
+0.13.1, fixes from the phone test (checked on the phone; the crash moment itself wasn't hit again): crash when the app is left while a lens opens; the frozen
+app no longer killed by piled-up gimbal messages (`GimbalLink.pause/resume`); pinch and slider zoom
 no longer jump on the extra lenses; 1080p 60 offered only if the camera supports it (this phone doesn't give it to apps the normal way).
+0.13.2 (not checked on the phone yet): in the background the gimbal link stays connected but quiet (after a full disconnect the OM 7 took 1 to 6 minutes to accept
+a connection again); the live view page looks for the phone at its last few addresses (`/ping`, the phone hops between two Wi-Fi networks); top buttons sit
+below the status bar (`topSafe()`: its icons show for ~5 s at launch and when recording starts); shutter blink and thumbnail pop on photos.
+Wanted by the owner: the gimbal's red recording light, which DJI Mimo turns on. The command isn't in any public notes; it needs a Bluetooth log of Mimo
+starting a recording, and the owner's OK before any new command is added to `GimbalCmd.check`.
 
 ## Future list (owner approved, not started)
 1. Request OIS explicitly for video on the main lens, and log whether it is accepted.

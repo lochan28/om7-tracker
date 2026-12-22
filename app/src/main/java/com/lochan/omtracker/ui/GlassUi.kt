@@ -17,10 +17,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -107,12 +109,21 @@ fun GlassIconButton(label: String, active: Boolean = false, size: Dp = 48.dp, on
     }
 }
 
+/**
+ * Height of the phone's status bar even while it's hidden. The clock and icons still show for a few seconds when the app
+ * opens or starts recording, and they take the taps, so buttons at the top stay below them.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun topSafe(): androidx.compose.ui.unit.Dp =
+    with(androidx.compose.ui.platform.LocalDensity.current) { WindowInsets.statusBarsIgnoringVisibility.getTop(this).toDp() }
+
 /** Chip in the status bar: a coloured dot, short text, optional tap. */
 @Composable
 fun StatusChip(text: String, dot: Color? = null, fill: Color = GlassFill, textColor: Color = Color.White, onClick: (() -> Unit)? = null, desc: String? = null) {
     val m = Modifier.height(36.dp).glass(RoundedCornerShape(18.dp), fill)
     Row(
-        (if (onClick != null) m.pressable(desc ?: text, onClick = onClick) else m).padding(horizontal = 12.dp),
+        (if (onClick != null) m.pressable(desc ?: text, onClick = onClick) else m).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {

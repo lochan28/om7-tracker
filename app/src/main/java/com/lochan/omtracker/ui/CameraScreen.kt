@@ -70,7 +70,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -142,7 +141,8 @@ fun CameraScreen(vm: MainViewModel, hasCamera: Boolean, onRequestPermissions: ()
         val aspect = frameAspect(target, ui.mode, landscape)
         PreviewOverlay(vm, ui, target, settings, aspect, mirror = ui.lensFacing == CameraSelector.LENS_FACING_FRONT)
 
-        if (settings.teleprompter) Teleprompter(settings, cam.recording, Modifier.align(Alignment.TopCenter).padding(top = 52.dp))
+        ShutterBlink(cam.shots)
+        if (settings.teleprompter) Teleprompter(settings, cam.recording, Modifier.align(Alignment.TopCenter).padding(top = topSafe() + 52.dp))
 
         var showLive by remember { mutableStateOf(false) }
         var showGallery by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -174,24 +174,42 @@ fun CameraScreen(vm: MainViewModel, hasCamera: Boolean, onRequestPermissions: ()
         }
         if (ui.showPro) ProPanel(vm, cam, Modifier.align(if (landscape) Alignment.BottomCenter else Alignment.Center).padding(horizontal = 12.dp, vertical = 8.dp))
         if (settings.showTrackerView) TrackerView(vm, Modifier.align(Alignment.BottomEnd).padding(end = if (landscape) 120.dp else 8.dp, bottom = if (landscape) 8.dp else 380.dp))
-        if (settings.histogram) Histogram(vm, Modifier.align(Alignment.TopEnd).padding(top = 52.dp, end = if (landscape) 120.dp else 12.dp))
+        if (settings.histogram) Histogram(vm, Modifier.align(Alignment.TopEnd).padding(top = topSafe() + 52.dp, end = if (landscape) 120.dp else 12.dp))
 
         if (ui.countdown > 0) {
             Text("${ui.countdown}", fontSize = 110.sp, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
         }
         ui.busyText?.let { Box(Modifier.align(Alignment.Center).offset(y = 90.dp)) { StatusChip(it, dot = Warn) } }
-        ui.message?.let { Box(Modifier.align(if (landscape) Alignment.BottomCenter else Alignment.Center).padding(bottom = if (landscape) 24.dp else 0.dp).offset(y = if (landscape) 0.dp else 150.dp)) { StatusChip(it, fill = GlassFillStrong) } }
         if (showLive) LiveSheet(vm, Modifier.align(Alignment.Center)) { showLive = false }
         ui.sign?.let {
             Text(
                 it, color = Color.White, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 110.dp, start = 24.dp, end = 24.dp).glass(RoundedCornerShape(24.dp), GlassFillStrong).padding(horizontal = 22.dp, vertical = 14.dp),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = topSafe() + 110.dp, start = 24.dp, end = 24.dp).glass(RoundedCornerShape(24.dp), GlassFillStrong).padding(horizontal = 22.dp, vertical = 14.dp),
             )
         }
         if (showGallery) GallerySheet(vm) { showGallery = false }
         if (ui.showFind) FindSheet(vm, Modifier.align(Alignment.Center))
         if (ui.showSettings) SettingsPanel(vm, settings, onClose = { vm.showSettings(false) })
+        // Last, so it also shows over Settings and the gallery.
+        ui.message?.let { Box(Modifier.align(if (landscape) Alignment.BottomCenter else Alignment.Center).padding(bottom = if (landscape) 24.dp else 0.dp).offset(y = if (landscape) 0.dp else 150.dp)) { StatusChip(it, fill = GlassFillStrong) } }
     }
+}
+
+/** Photo taken: the picture blinks black like a shutter, with a short buzz. Under the buttons, so they stay put. */
+@Composable
+private fun ShutterBlink(shots: Int) {
+    val dark = remember { androidx.compose.animation.core.Animatable(0f) }
+    var seen by remember { mutableStateOf(shots) }
+    val view = androidx.compose.ui.platform.LocalView.current
+    LaunchedEffect(shots) {
+        if (shots == seen) return@LaunchedEffect
+        seen = shots
+        Feel.confirm(view)
+        dark.snapTo(0.9f)
+        delay(60)
+        dark.animateTo(0f, androidx.compose.animation.core.tween(220))
+    }
+    Canvas(Modifier.fillMaxSize()) { if (dark.value > 0f) drawRect(Color.Black, alpha = dark.value) }
 }
 
 private fun frameAspect(t: TargetState, mode: CaptureMode, landscape: Boolean): Float {
@@ -351,7 +369,7 @@ private fun PreviewOverlay(vm: MainViewModel, ui: MainViewModel.UiState, target:
         if (adjust) {
             Pill("Drag to set where your subject sits in the frame. Tap Frame again when done.", Modifier.align(Alignment.BottomCenter).padding(bottom = 120.dp))
         }
-        target.note?.let { if (ui.tracking) Pill(it, Modifier.align(Alignment.TopCenter).padding(top = 52.dp)) }
+        target.note?.let { if (ui.tracking) Pill(it, Modifier.align(Alignment.TopCenter).padding(top = topSafe() + 52.dp)) }
     }
 }
 
@@ -375,8 +393,8 @@ private fun TopBar(
     modifier: Modifier,
     onLive: () -> Unit = {},
 ) {
-    Column(modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier.fillMaxWidth().padding(top = topSafe()).padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val (gText, gDot) = when (gimbal.link.state) {
                 GimbalLink.State.READY -> "OM 7" to Ok
                 GimbalLink.State.CONNECTING, GimbalLink.State.SETTING_UP -> "Connecting" to Warn
@@ -489,8 +507,20 @@ private fun ModeStrip(vm: MainViewModel, ui: MainViewModel.UiState, vertical: Bo
 private fun GalleryButton(vm: MainViewModel, onGallery: () -> Unit) {
     val items by vm.gallery.items.collectAsStateWithLifecycle()
     val thumb = mediaThumb(items.firstOrNull())
+    // A new photo or clip has landed here: the thumbnail pops.
+    val pop = remember { androidx.compose.animation.core.Animatable(1f) }
+    val newest = items.firstOrNull()?.uri
+    var shown by remember { mutableStateOf(newest) }
+    LaunchedEffect(newest) {
+        val fresh = shown != null && newest != null && newest != shown
+        shown = newest
+        if (fresh) {
+            pop.snapTo(1.3f)
+            pop.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 300f))
+        }
+    }
     Box(
-        Modifier.size(52.dp).pressable("Open your photos and videos", onClick = onGallery).clip(RoundedCornerShape(14.dp))
+        Modifier.size(52.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.pressable("Open your photos and videos", onClick = onGallery).clip(RoundedCornerShape(14.dp))
             .background(Color(0xFF3A434C)).border(2.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(14.dp)),
     ) {
         thumb?.let { androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }

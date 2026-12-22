@@ -77,7 +77,7 @@ fun LabScreen(vm: MainViewModel, onBack: () -> Unit) {
     Surface(Modifier.fillMaxSize(), color = Color(0xFF0B0D10)) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = topSafe() + 8.dp)) {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White) }
                     Text("Gimbal Lab", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     Button(onClick = { vm.emergencyStop() }, colors = ButtonDefaults.buttonColors(containerColor = Danger)) { Text("STOP", color = Color.White) }

@@ -105,7 +105,7 @@ fun GallerySheet(vm: MainViewModel, onClose: () -> Unit) {
         Modifier.fillMaxSize().background(Color(0xF20E1013)).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}
             .padding(horizontal = 12.dp),
     ) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(top = topSafe()).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Photos and videos", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(start = 8.dp))
             GlassIconButton("Close", size = 44.dp, onClick = onClose) { iconClose(it) }
         }

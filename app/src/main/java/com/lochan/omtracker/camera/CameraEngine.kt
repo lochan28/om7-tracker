@@ -100,6 +100,8 @@ data class CameraUiState(
     val manual: ManualControls = ManualControls(),
     val caps: ManualCaps? = null,
     val direct: Boolean = false,
+    /** Photos taken since the app opened: goes up as the shutter fires, so the screen can blink. */
+    val shots: Int = 0,
     val lensFactor: Float = 1f,
 )
 
@@ -716,6 +718,7 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
 
     fun takePhoto(relativePath: String = "Pictures/OMTracker", onDone: (Uri?) -> Unit = {}) {
         direct?.let { d ->
+            state.update { it.copy(shots = it.shots + 1) }
             d.takePhoto(processor.uprightRotation, relativePath, "OMT_${stamp()}.jpg") { uri ->
                 mainExecutor.execute { state.update { it.copy(lastMedia = uri ?: it.lastMedia) }; onDone(uri) }
             }
@@ -723,6 +726,7 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
         }
         val ic = imageCapture
         if (ic == null) { onDone(null); return }
+        state.update { it.copy(shots = it.shots + 1) }
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "OMT_${stamp()}.jpg")
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")

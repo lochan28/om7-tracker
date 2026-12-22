@@ -110,6 +110,7 @@ class LiveView(
             server = ss
             thread(name = "live-view-http", isDaemon = true) { if (listen(ss)) serve(ss) }
             val url = "http://${localIp() ?: "phone-ip"}:$PORT"
+            remember(localIp())
             _state.value = State(true, url, 0)
             AppLog.i(TAG, "Live view on $url (${width}x$height, up to $maxKbps kbps)")
         } catch (t: Throwable) {
@@ -199,8 +200,18 @@ class LiveView(
         val url = "http://${localIp() ?: "phone-ip"}:$PORT"
         if (url != s.url) {
             AppLog.i(TAG, "Live view is now on $url")
+            remember(localIp())
             _state.update { if (it.running) it.copy(url = url) else it }
         }
+    }
+
+    // Some phones hop between two Wi-Fi networks and get another address each time. The page is told the phone's last
+    // few addresses, so when this one goes quiet it can look for the phone at the others.
+    private val prefs = context.getSharedPreferences("live", Context.MODE_PRIVATE)
+    private fun known(): List<String> = (prefs.getString("ips", "") ?: "").split(",").filter { it.isNotEmpty() }
+    private fun remember(ip: String?) {
+        if (ip == null || known().firstOrNull() == ip) return
+        prefs.edit().putString("ips", (listOf(ip) + known().filter { it != ip }).take(4).joinToString(",")).apply()
     }
 
     private fun serve(ss: ServerSocket) {
@@ -227,7 +238,7 @@ class LiveView(
         val body = if (len > 0) CharArray(len).let { buf -> var n = 0; while (n < len) { val r = inp.read(buf, n, len - n); if (r < 0) break; n += r }; String(buf, 0, n) } else ""
         val out = s.getOutputStream()
         when {
-            method == "GET" && (path == "/" || path.startsWith("/?")) -> reply(out, "text/html; charset=utf-8", PAGE)
+            method == "GET" && (path == "/" || path.startsWith("/?")) -> reply(out, "text/html; charset=utf-8", PAGE.replace("/*ips*/", known().joinToString(",") { "'$it'" }))
             method == "POST" && path.substringBefore("?") == "/offer" -> {
                 val answer = answer(body, path.substringAfter("id=", "").take(40))
                 if (answer == null) reply(out, "text/plain", "busy", 503) else reply(out, "application/sdp", answer)
@@ -242,14 +253,16 @@ class LiveView(
                 onCommand(c)
                 reply(out, "text/plain", "ok")
             }
+            // Any page may ask this one: it only says that the live view is here.
+            method == "GET" && path == "/ping" -> reply(out, "text/plain", "omtracker", anyOrigin = true)
             method == "GET" && path == "/status" -> reply(out, "text/plain; charset=utf-8", status)
             else -> reply(out, "text/plain", "not found", 404)
         }
     }
 
-    private fun reply(out: OutputStream, type: String, text: String, code: Int = 200) {
+    private fun reply(out: OutputStream, type: String, text: String, code: Int = 200, anyOrigin: Boolean = false) {
         val bytes = text.toByteArray()
-        out.write("HTTP/1.1 $code OK\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".toByteArray())
+        out.write("HTTP/1.1 $code OK\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\nCache-Control: no-store\r\n${if (anyOrigin) "Access-Control-Allow-Origin: *\r\n" else ""}Connection: close\r\n\r\n".toByteArray())
         out.write(bytes)
         out.flush()
     }
@@ -397,6 +410,9 @@ const me=Math.random().toString(36).slice(2);
 let pc=null,run=0,timer=0,tries=0,frames=-1,stuck=0;
 function later(ms){clearTimeout(timer);timer=setTimeout(go,ms)}
 function get(url,opt,ms){const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);return fetch(url,{...opt,signal:c.signal}).then(async r=>({ok:r.ok,text:await r.text()})).finally(()=>clearTimeout(t))}
+// The phone may have moved to one of its other addresses (another Wi-Fi): go there if it answers.
+const others=[/*ips*/].filter(i=>i!==location.hostname);
+function hunt(){others.forEach(i=>{const u='http://'+i+':'+location.port;get(u+'/ping',{},2500).then(r=>{if(r.text==='omtracker'&&!live())location.replace(u+'/')}).catch(()=>{})})}
 async function go(){
   clearTimeout(timer);
   const mine=++run,old=()=>mine!==run;
@@ -408,7 +424,7 @@ async function go(){
   p.onconnectionstatechange=()=>{
     const s=p.connectionState;
     if(s==='connected'){tries=0;frames=-1;stuck=0;clearTimeout(timer);conn.textContent='Live'}
-    else if(s==='disconnected'){conn.textContent='Reconnecting…';later(2000)}
+    else if(s==='disconnected'){conn.textContent='Reconnecting…';later(2000);hunt()}
     else if(s==='failed'){conn.textContent='Reconnecting…';later(300)}
   };
   try{
@@ -423,7 +439,7 @@ async function go(){
     tries++;later(8000);
   }catch(e){
     if(old())return;
-    tries++;conn.textContent='Waiting for the phone. Open OM Tracker';later(Math.min(1000*tries,3000));
+    tries++;conn.textContent='Waiting for the phone. Open OM Tracker';later(Math.min(1000*tries,3000));hunt();
   }
 }
 const live=()=>pc&&pc.connectionState==='connected';

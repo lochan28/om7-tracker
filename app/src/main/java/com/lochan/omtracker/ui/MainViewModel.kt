@@ -129,7 +129,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val crashed: Boolean = false,
     )
 
-    private val _ui = MutableStateFlow(UiState(crashed = appRef.crashFile.exists()))
+    private val _ui = MutableStateFlow(UiState(crashed = crashedNow(appRef.crashFile)))
     val ui: StateFlow<UiState> = _ui
     private var previewRef: WeakReference<PreviewView>? = null
     private var automationJob: Job? = null
@@ -530,13 +530,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** While tracking: hold the gimbal still for a moment (sharper), then shoot with focus on the subject. */
     private fun takePhotoSteady() {
         if (!tracker.enabled || !link.isReady) {
-            engine.takePhoto()
+            engine.takePhoto { if (it == null) toast("The photo didn't save, try again") }
             return
         }
         photoHold.on = true
         viewModelScope.launch {
             delay(150)
-            engine.takePhoto { photoHold.on = false }
+            engine.takePhoto { photoHold.on = false; if (it == null) toast("The photo didn't save, try again") }
             delay(4_000)
             photoHold.on = false
         }
@@ -795,6 +795,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val perms = if (Build.VERSION.SDK_INT >= 31) listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
         else listOf(Manifest.permission.ACCESS_FINE_LOCATION)
         return perms.all { ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED }
+    }
+
+    /** A crash report from this version. One from an older version stays in the log but isn't announced any more. */
+    private fun crashedNow(f: java.io.File): Boolean = try {
+        f.exists() && f.useLines { it.firstOrNull() }?.contains(" ${com.lochan.omtracker.BuildConfig.VERSION_NAME} ") == true
+    } catch (t: Throwable) {
+        false
     }
 
     fun onPermissionsChanged() = autoConnect()
