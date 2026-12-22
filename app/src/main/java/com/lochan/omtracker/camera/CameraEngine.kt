@@ -401,7 +401,7 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
 
     private fun describe(cfg: AppSettings, mode: CaptureMode, fps: Int): String = when {
         mode.isPhoto -> "Photo 4:3"
-        mode.isLapse -> "Lapse ≤4K"
+        mode.isLapse -> "Up to 4K"
         else -> (if (cfg.video.uhd) "4K" else "1080p") + " $fps"
     }
 
@@ -415,13 +415,28 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
 
     private fun readCaps(cam: Camera): ManualCaps? = try {
         val c2 = Camera2CameraInfo.from(cam.cameraInfo)
-        val iso = c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
-        val exp = c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
-        val focus = c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
-        if (iso != null && exp != null) ManualCaps(iso.lower, iso.upper, exp.lower, exp.upper, focus) else null
+        manualCaps(
+            c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE),
+            c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE),
+            c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE),
+        )
     } catch (t: Throwable) {
         null
     }
+
+    /** What a directly opened lens lets us set by hand; null if it doesn't take manual exposure. */
+    private fun readCaps(c: CameraCharacteristics): ManualCaps? {
+        val can = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+        if (can?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR) != true) return null
+        return manualCaps(
+            c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE),
+            c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE),
+            c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE),
+        )
+    }
+
+    private fun manualCaps(iso: Range<Int>?, exp: Range<Long>?, focus: Float?): ManualCaps? =
+        if (iso != null && exp != null) ManualCaps(iso.lower, iso.upper, exp.lower, exp.upper, focus ?: 0f) else null
 
     // ---------------------------------------------------------------- orientation & optics
 
@@ -912,8 +927,11 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
         directPreview?.let { (sf, w, h) -> processor.setDirectPreview(sf, w, h) }
         d.open()
         val cfg = settings.value
+        val ev = d.chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE) ?: Range(0, 0)
         state.update {
-            it.copy(bound = true, direct = true, error = null, caps = null,
+            it.copy(bound = true, direct = true, error = null, caps = readCaps(d.chars),
+                evMin = ev.lower, evMax = ev.upper, evIndex = it.evIndex.coerceIn(ev.lower, ev.upper),
+                evStep = d.chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f,
                 videoLabel = if (mode.isPhoto) "Photo 4:3" else describe(cfg, mode, d.fps) + if (cfg.hevc) " HEVC" else "")
         }
         publishZoom(d.zoomRange.lower, d.zoomRange.upper)
@@ -924,8 +942,12 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
         val m = state.value.manual
         if (m.iso != null || m.shutterNs != null) {
             b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
-            b.set(CaptureRequest.SENSOR_SENSITIVITY, m.iso ?: 200)
-            b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, m.shutterNs ?: 16_666_667L)
+            // Set by hand on another lens, perhaps: stay within what this one can do.
+            val caps = state.value.caps
+            val iso = m.iso ?: 200
+            val shutter = m.shutterNs ?: 16_666_667L
+            b.set(CaptureRequest.SENSOR_SENSITIVITY, if (caps != null) iso.coerceIn(caps.isoMin, caps.isoMax) else iso)
+            b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, if (caps != null) shutter.coerceIn(caps.expMinNs, caps.expMaxNs) else shutter)
         }
         if (m.focusDiopters != null) {
             b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)

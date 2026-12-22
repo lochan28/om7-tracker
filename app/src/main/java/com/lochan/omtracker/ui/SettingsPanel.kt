@@ -53,11 +53,13 @@ private val SegFill = Color(0xFF2B3037)
 fun SettingsPanel(vm: MainViewModel, s: AppSettings, page: SettingsPage, onPage: (SettingsPage?) -> Unit, onOpenLab: () -> Unit) {
     val back = { onPage(if (page == SettingsPage.MAIN) null else SettingsPage.MAIN) }
     BackHandler(onBack = back)
+    val mainScroll = rememberScrollState() // coming back from a page: carry on where you were
     Column(Modifier.fillMaxSize().background(PageFill).keepTouches(), horizontalAlignment = Alignment.CenterHorizontally) {
         PageHeader(page.title, back)
         key(page) {
+            val scroll = if (page == SettingsPage.MAIN) mainScroll else rememberScrollState()
             Column(
-                Modifier.weight(1f).widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 40.dp),
+                Modifier.weight(1f).widthIn(max = 640.dp).fillMaxWidth().verticalScroll(scroll).padding(start = 14.dp, end = 14.dp, bottom = 40.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 when (page) {

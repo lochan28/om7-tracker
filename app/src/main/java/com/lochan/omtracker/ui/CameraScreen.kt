@@ -455,7 +455,7 @@ private fun TopBar(
                 StatusChip(label, dot = dot)
             }
             val live by vm.liveView.state.collectAsStateWithLifecycle()
-            if (live.running) StatusChip(if (live.viewers > 0) "Live, ${live.viewers} watching" else "Live view on", dot = if (live.viewers > 0) RecRed else Ok, onClick = onLive, desc = "Live view: show the QR code")
+            if (live.running) StatusChip(if (live.url == null) "Live view: no Wi-Fi" else if (live.viewers > 0) "Live, ${live.viewers} watching" else "Live view on", dot = if (live.url == null) Warn else if (live.viewers > 0) RecRed else Ok, onClick = onLive, desc = "Live view: show the QR code")
             live.error?.let { StatusChip(it, fill = Danger.copy(alpha = 0.85f)) }
             cam.error?.let { StatusChip(it, fill = Danger.copy(alpha = 0.85f)) }
             if (ui.crashed) StatusChip("Crash log ready", fill = Danger.copy(alpha = 0.85f), onClick = onOpenLab)
@@ -823,10 +823,10 @@ private fun LiveSheet(vm: MainViewModel, landscape: Boolean, modifier: Modifier,
     }
     val about: @Composable () -> Unit = {
         val error = live.error
-        Text(error ?: if (!live.running || qr == null) "Starting…" else url.orEmpty(), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(error ?: if (!live.running) "Starting…" else url ?: "No Wi-Fi", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         if (live.running && error == null) {
             Text(
-                if (live.viewers > 0) "${live.viewers} watching" else "Scan with a phone or laptop on the same Wi-Fi, or on this phone's hotspot",
+                if (url == null) "Join a Wi-Fi network or turn on this phone's hotspot, and the QR code shows up here" else if (live.viewers > 0) "${live.viewers} watching" else "Scan with a phone or laptop on the same Wi-Fi, or on this phone's hotspot",
                 color = SubText, fontSize = 15.sp, textAlign = TextAlign.Center,
             )
         }

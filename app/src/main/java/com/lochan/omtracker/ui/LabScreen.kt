@@ -180,8 +180,8 @@ fun LabScreen(vm: MainViewModel, onBack: () -> Unit) {
                         color = if (settings.directionChecked) Accent else Warn, fontSize = 12.sp,
                     )
                     Text("Or test by hand: each tap moves for 0.6 s, then answers a question.", color = Color.Gray, fontSize = 12.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(10, 20).forEach { v ->
+                    listOf(10, 20).forEach { v ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { vm.nudge(-v.toFloat(), 0f) }) { Text("◀ $v°/s") }
                             OutlinedButton(onClick = { vm.nudge(v.toFloat(), 0f) }) { Text("$v°/s ▶") }
                         }
