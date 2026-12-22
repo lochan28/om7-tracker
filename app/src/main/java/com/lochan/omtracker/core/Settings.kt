@@ -164,7 +164,7 @@ class SettingsStore(context: Context) {
             framingY = f("framingY", d.framingY),
             faceFramingY = f("faceFramingY", d.faceFramingY),
             latencyFactor = f("latencyFactor", d.latencyFactor),
-            gestures = j.optBoolean("handSigns", d.gestures) // was "gestures", off by default, before 0.12.0,
+            gestures = j.optBoolean("handSigns", d.gestures), // was "gestures", off by default, before 0.12.0
             gestureRecord = j.optBoolean("gestureRecord", d.gestureRecord),
             invertPan = j.optBoolean("invertPan", d.invertPan),
             invertTilt = j.optBoolean("invertTilt", d.invertTilt),
