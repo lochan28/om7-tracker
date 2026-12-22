@@ -37,10 +37,8 @@ data class AppSettings(
     val highBitrate: Boolean = false,
     val audio: Boolean = true,
     val countdownS: Int = 0,
-    val colorEffect: Int = 0,
     // Display
     val grid: Boolean = true,
-    val histogram: Boolean = false,
     val showDetections: Boolean = true,
     val showTrackerView: Boolean = false,
     // Tracking
@@ -50,7 +48,6 @@ data class AppSettings(
     val trackTilt: Boolean = true,
     val stickFraming: Boolean = true,
     val nightPhoto: Boolean = false,
-    val yolo: Boolean = true,
     val hevc: Boolean = true,
     val liveView: Boolean = false,
     val liveViewHd: Boolean = false,
@@ -85,10 +82,6 @@ data class AppSettings(
     val motionDirection: Int = 1,
     val panoAngleDeg: Float = 180f,
     val panoShots: Int = 7,
-    // Teleprompter
-    val teleprompter: Boolean = false,
-    val teleprompterText: String = "Type or paste your script in Settings → Teleprompter.",
-    val teleprompterSpeed: Float = 1f,
 )
 
 class SettingsStore(context: Context) {
@@ -114,11 +107,11 @@ class SettingsStore(context: Context) {
 
     private fun toJson(s: AppSettings) = JSONObject().apply {
         put("video", s.video.name); put("highBitrate", s.highBitrate); put("audio", s.audio)
-        put("countdownS", s.countdownS); put("colorEffect", s.colorEffect)
-        put("grid", s.grid); put("histogram", s.histogram); put("showDetections", s.showDetections)
+        put("countdownS", s.countdownS)
+        put("grid", s.grid); put("showDetections", s.showDetections)
         put("showTrackerView", s.showTrackerView)
         put("trackSpeed", s.trackSpeed.name); put("subject", s.subject.name); put("deadzoneDeg", s.deadzoneDeg.toDouble())
-        put("trackTilt", s.trackTilt); put("stickFraming", s.stickFraming); put("nightPhoto", s.nightPhoto); put("yolo", s.yolo); put("hevc", s.hevc); put("liveView", s.liveView); put("liveViewHd", s.liveViewHd); put("keepFraming", s.keepFraming); put("framingX", s.framingX.toDouble()); put("framingY", s.framingY.toDouble())
+        put("trackTilt", s.trackTilt); put("stickFraming", s.stickFraming); put("nightPhoto", s.nightPhoto); put("hevc", s.hevc); put("liveView", s.liveView); put("liveViewHd", s.liveViewHd); put("keepFraming", s.keepFraming); put("framingX", s.framingX.toDouble()); put("framingY", s.framingY.toDouble())
         put("faceFramingY", s.faceFramingY.toDouble())
         put("latencyFactor", s.latencyFactor.toDouble())
         put("handSigns", s.gestures); put("gestureRecord", s.gestureRecord)
@@ -131,8 +124,6 @@ class SettingsStore(context: Context) {
         put("lapseIntervalS", s.lapseIntervalS.toDouble()); put("hyperlapseFactor", s.hyperlapseFactor)
         put("motionAngleDeg", s.motionAngleDeg.toDouble()); put("motionDurationMin", s.motionDurationMin.toDouble())
         put("motionDirection", s.motionDirection); put("panoAngleDeg", s.panoAngleDeg.toDouble()); put("panoShots", s.panoShots)
-        put("teleprompter", s.teleprompter); put("teleprompterText", s.teleprompterText)
-        put("teleprompterSpeed", s.teleprompterSpeed.toDouble())
     }
 
     private fun fromJson(j: JSONObject): AppSettings {
@@ -143,9 +134,7 @@ class SettingsStore(context: Context) {
             highBitrate = j.optBoolean("highBitrate", d.highBitrate),
             audio = j.optBoolean("audio", d.audio),
             countdownS = j.optInt("countdownS", d.countdownS),
-            colorEffect = j.optInt("colorEffect", d.colorEffect),
             grid = j.optBoolean("grid", d.grid),
-            histogram = j.optBoolean("histogram", d.histogram),
             showDetections = j.optBoolean("showDetections", d.showDetections),
             showTrackerView = j.optBoolean("showTrackerView", d.showTrackerView),
             trackSpeed = when (j.optString("trackSpeed")) {
@@ -158,7 +147,6 @@ class SettingsStore(context: Context) {
             trackTilt = j.optBoolean("trackTilt", d.trackTilt),
             stickFraming = j.optBoolean("stickFraming", d.stickFraming),
             nightPhoto = j.optBoolean("nightPhoto", d.nightPhoto),
-            yolo = j.optBoolean("yolo", d.yolo),
             hevc = j.optBoolean("hevc", d.hevc),
             liveView = j.optBoolean("liveView", d.liveView),
             liveViewHd = j.optBoolean("liveViewHd", d.liveViewHd),
@@ -187,9 +175,6 @@ class SettingsStore(context: Context) {
             motionDirection = j.optInt("motionDirection", d.motionDirection),
             panoAngleDeg = f("panoAngleDeg", d.panoAngleDeg),
             panoShots = j.optInt("panoShots", d.panoShots),
-            teleprompter = j.optBoolean("teleprompter", d.teleprompter),
-            teleprompterText = j.optString("teleprompterText", d.teleprompterText),
-            teleprompterSpeed = f("teleprompterSpeed", d.teleprompterSpeed),
         )
     }
 

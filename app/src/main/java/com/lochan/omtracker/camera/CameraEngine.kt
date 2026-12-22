@@ -559,7 +559,6 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
         direct?.let { it.refresh(); return }
         val cam = camera ?: return
         val m = state.value.manual
-        val effect = settings.value.colorEffect
         val b = CaptureRequestOptions.Builder()
         if (m.iso != null || m.shutterNs != null) {
             b.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
@@ -571,7 +570,6 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
             b.setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, m.focusDiopters)
         }
         if (m.awbMode != CaptureRequest.CONTROL_AWB_MODE_AUTO) b.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, m.awbMode)
-        if (effect != 0) b.setCaptureRequestOption(CaptureRequest.CONTROL_EFFECT_MODE, effect)
         (tapRegion ?: subjectRegion)?.let { r ->
             val c2 = Camera2CameraInfo.from(cam.cameraInfo)
             val reg = sensorRegion(c2, r)
@@ -934,8 +932,6 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
             b.set(CaptureRequest.LENS_FOCUS_DISTANCE, m.focusDiopters)
         }
         if (m.awbMode != CaptureRequest.CONTROL_AWB_MODE_AUTO) b.set(CaptureRequest.CONTROL_AWB_MODE, m.awbMode)
-        val effect = settings.value.colorEffect
-        if (effect != 0) b.set(CaptureRequest.CONTROL_EFFECT_MODE, effect)
         b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, state.value.evIndex)
         // Focus and exposure follow the tracked subject, as on the main camera path.
         val d = direct ?: return

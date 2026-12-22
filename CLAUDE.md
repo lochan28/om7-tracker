@@ -21,7 +21,8 @@ Repo: github.com/lochan28/om7-tracker. CI builds the APK and publishes it to the
   `SubjectTracker`, `Mirage` (JNI to the Cactus engine, finds objects by name).
 - control/: `TrackingController`, `FramingNudge` (joystick framing while tracking), zoom, motion modes.
 - stream/: WebRTC live view (HTTP server on 8080, QR code, web joystick, `/cmd`, `/joy`, `/status`).
-- ui/: Glass UI (`GlassUi.kt`), `CameraScreen`, `MainViewModel`, Gimbal Lab (`LabScreen`), settings.
+- ui/: shared controls and icons (`GlassUi.kt`), colours and the Barlow font (`Theme.kt`), `CameraScreen` (camera, Tools sheet, timelapse/pano options),
+  `SettingsPanel` (pages: Settings, Gimbal, Live view, Fine-tuning), `GallerySheet`, `MainViewModel`, Gimbal Lab (`LabScreen`, opened from Settings > Gimbal).
 - app/src/main/cpp/: Mirage JNI bridge (stub build if the engine isn't present).
 
 ## Build and CI
@@ -32,7 +33,7 @@ Repo: github.com/lochan28/om7-tracker. CI builds the APK and publishes it to the
 - In the cloud there's no Android SDK: push and let CI compile. Check with `gh run list`. `gh workflow run` is blocked
   (GraphQL); dispatch with `gh api -X POST repos/lochan28/om7-tracker/actions/workflows/<file>/dispatches -f ref=main`.
 - Kotlin needs `-Xskip-metadata-version-check` (LiteRT 2.3). Bump `versionCode`/`versionName` in app/build.gradle.kts
-  per release (now 0.13.2 / 46).
+  per release (now 0.14.0 / 47).
 - Debug logs: Gimbal Lab, "Copy log". The owner pastes them back; read them before guessing.
 
 ## Phone facts
@@ -41,7 +42,7 @@ Repo: github.com/lochan28/om7-tracker. CI builds the APK and publishes it to the
 - EIS is off on purpose (the tracker and gimbal need the raw view). OIS for photos is on; video OIS not explicit.
 - YOLO runs about 15-18 ms on GPU; tracking 25-30 fps. Keep heat low (ThermalPolicy).
 
-## Status (0.13.2)
+## Status (0.14.0)
 Done: joystick framing, all lenses, HEVC, Glass UI, YOLO on GPU, live view + QR + web joystick, drag-to-select
 tracking, track-by-name (Mirage), lifecycle reopen fix, tap-to-focus (focus ring, all lenses).
 Checked on the phone (0.13.0): gallery, photo and video on both cameras, camera switch without the flash (0.10.2), zoom stops, tap-to-focus.
@@ -62,6 +63,10 @@ no longer jump on the extra lenses; 1080p 60 offered only if the camera supports
 0.13.2 (not checked on the phone yet): in the background the gimbal link stays connected but quiet (after a full disconnect the OM 7 took 1 to 6 minutes to accept
 a connection again); the live view page looks for the phone at its last few addresses (`/ping`, the phone hops between two Wi-Fi networks); top buttons sit
 below the status bar (`topSafe()`: its icons show for ~5 s at launch and when recording starts); shutter blink and thumbnail pop on photos.
+0.14.0 (not checked on the phone yet): new screens, design approved by the owner. One row (gallery, Track, shutter, Tools, flip), five modes with
+Hyperlapse and Motionlapse inside Timelapse, options for pano and timelapses above the shutter, Move and Centre next to the zoom while tracking,
+corner brackets around the subject, gallery filter and days. Removed on purpose: Lens button, colour effects, teleprompter, histogram,
+the old-detector switch. Blue (`Accent`) means on or following; red is only recording.
 Wanted by the owner: the gimbal's red recording light, which DJI Mimo turns on. The command isn't in any public notes; it needs a Bluetooth log of Mimo
 starting a recording, and the owner's OK before any new command is added to `GimbalCmd.check`.
 
@@ -71,5 +76,5 @@ starting a recording, and the owner's OK before any new command is added to `Gim
 4. Check full 50 MP mode. 5. 1080p60 and slow-mo (check high-speed modes).
 Also parked: cinema exposure + flat curve, ultrawide distortion correction, gyro/gimbal fusion, GPU video
 polish, better audio, web second-screen features (tap-to-track on the live view, overlays, zoom/lens buttons,
-last-clip download, keyboard shortcuts), Glass styling for Settings and Gimbal Lab, background tracking,
+last-clip download, keyboard shortcuts), new styling for Gimbal Lab, background tracking,
 sound/haptics design. The owner also said there are "some other things" to fix: ask what they are.

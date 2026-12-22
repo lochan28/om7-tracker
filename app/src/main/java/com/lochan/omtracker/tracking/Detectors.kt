@@ -266,7 +266,7 @@ class Detectors(private val context: Context) {
     }
 
     companion object {
-        /** YOLO11n for objects when its model is there (Settings → Object detector); else EfficientDet. */
+        /** YOLO11n for objects when its model is there; else EfficientDet. */
         @Volatile var preferYolo = true
         const val OBJECT_MODEL = "efficientdet_lite0.tflite"
         const val FACE_MODEL = "blaze_face_short_range.tflite"

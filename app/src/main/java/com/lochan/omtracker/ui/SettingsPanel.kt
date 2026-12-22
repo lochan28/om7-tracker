@@ -1,171 +1,227 @@
 package com.lochan.omtracker.ui
 
 import android.hardware.camera2.CaptureRequest
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lochan.omtracker.camera.CameraUiState
 import com.lochan.omtracker.core.AppSettings
 import com.lochan.omtracker.core.SubjectType
 import com.lochan.omtracker.core.TrackSpeed
 import com.lochan.omtracker.core.VideoPreset
-import kotlin.math.ln
+import com.lochan.omtracker.gimbal.GimbalLink
 import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
+/** Settings are one short page, with three more behind it for the things that are rarely touched. */
+enum class SettingsPage(val title: String) { MAIN("Settings"), GIMBAL("Gimbal"), LIVE("Live view"), FINE("Fine-tuning") }
+
+private val SegFill = Color(0xFF2B3037)
+
 @Composable
-fun SettingsPanel(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
-    val set: ((AppSettings) -> AppSettings) -> Unit = { vm.updateSettings(it) }
-    Surface(Modifier.fillMaxSize(), color = Color(0xF20E1013)) {
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            item {
-                Row(Modifier.fillMaxWidth().padding(top = topSafe() + 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Settings", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White) }
+fun SettingsPanel(vm: MainViewModel, s: AppSettings, page: SettingsPage, onPage: (SettingsPage?) -> Unit, onOpenLab: () -> Unit) {
+    val back = { onPage(if (page == SettingsPage.MAIN) null else SettingsPage.MAIN) }
+    BackHandler(onBack = back)
+    Column(Modifier.fillMaxSize().background(PageFill).keepTouches(), horizontalAlignment = Alignment.CenterHorizontally) {
+        PageHeader(page.title, back)
+        key(page) {
+            Column(
+                Modifier.weight(1f).widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 40.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                when (page) {
+                    SettingsPage.MAIN -> MainPage(vm, s, onPage)
+                    SettingsPage.GIMBAL -> GimbalPage(vm, s, onOpenLab)
+                    SettingsPage.LIVE -> LivePage(vm, s)
+                    SettingsPage.FINE -> FinePage(vm, s)
                 }
             }
-
-            item { Section("Video") }
-            item { Choice("Resolution", VideoPreset.entries.filter { it.fps <= 30 || vm.engine.supports60 }, s.video, { it.label }) { v -> set { it.copy(video = v) } } }
-            item { Toggle("Live view over Wi-Fi", "Watch and control from another phone or laptop: open the link shown on the camera screen in any browser on the same Wi-Fi or this phone's hotspot", s.liveView) { v -> set { it.copy(liveView = v) } } }
-            item { Toggle("Live view in 1080p", "Sharper, a little more delay and heat (off = 720p)", s.liveViewHd) { v -> set { it.copy(liveViewHd = v, liveView = false) } } }
-            item { Toggle("Better object detection (YOLO11n)", "Newer detector for things that aren't people. Runs on the GPU; off = the old EfficientDet", s.yolo) { v -> set { it.copy(yolo = v) } } }
-            item { Toggle("HEVC video (H.265)", "Sharper video at the same file size. Records through the direct camera path", s.hevc) { v -> set { it.copy(hevc = v) } } }
-            item { Toggle("Night photo", "Phone's own Night mode in Photo (main lens). Tracking pauses while it's on.", s.nightPhoto) { v -> set { it.copy(nightPhoto = v) } } }
-            item { Toggle("High bitrate", "Bigger files, more detail", s.highBitrate) { v -> set { it.copy(highBitrate = v) } } }
-            item { Toggle("Record audio", null, s.audio) { v -> set { it.copy(audio = v) } } }
-            item { Choice("Countdown", listOf(0, 3, 5, 10), s.countdownS, { if (it == 0) "Off" else "${it}s" }) { v -> set { it.copy(countdownS = v) } } }
-            item {
-                Choice(
-                    "Colour effect",
-                    listOf(CaptureRequest.CONTROL_EFFECT_MODE_OFF, CaptureRequest.CONTROL_EFFECT_MODE_MONO, CaptureRequest.CONTROL_EFFECT_MODE_SEPIA, CaptureRequest.CONTROL_EFFECT_MODE_NEGATIVE, CaptureRequest.CONTROL_EFFECT_MODE_AQUA),
-                    s.colorEffect,
-                    { when (it) { CaptureRequest.CONTROL_EFFECT_MODE_MONO -> "Mono"; CaptureRequest.CONTROL_EFFECT_MODE_SEPIA -> "Sepia"; CaptureRequest.CONTROL_EFFECT_MODE_NEGATIVE -> "Negative"; CaptureRequest.CONTROL_EFFECT_MODE_AQUA -> "Aqua"; else -> "None" } },
-                ) { v -> set { it.copy(colorEffect = v) } }
-            }
-            item { Toggle("Volume keys take the shot", "Also works with a Bluetooth shutter remote", s.volumeKeyShutter) { v -> set { it.copy(volumeKeyShutter = v) } } }
-
-            item { Section("Tracking") }
-            item { Choice("Subject", SubjectType.entries.toList(), s.subject, { it.label }) { v -> set { it.copy(subject = v) } } }
-            item { Choice("Composition", listOf(true, false), s.keepFraming, { if (it) "Original" else "Centred" }) { v -> set { it.copy(keepFraming = v) } } }
-            item { Text("Original: you stay where you were in the picture when tracking started. Centred: always the same spot (below).", color = Color.Gray, fontSize = 12.sp) }
-            item { Choice("Tracking speed", TrackSpeed.entries.toList(), s.trackSpeed, { it.label }) { v -> set { it.copy(trackSpeed = v) } } }
-            item { Text("Slow: soft, for calm shots and streaming, up to 30°/s. Medium: walking and circling around, up to 60°/s. Fast: sports and close-ups, up to 90°/s.", color = Color.Gray, fontSize = 12.sp) }
-            item { SliderRow("Deadzone", s.deadzoneDeg, 0.5f..8f, "%.1f°") { v -> set { it.copy(deadzoneDeg = v) } } }
-            item { Toggle("Follow up/down (tilt)", null, s.trackTilt) { v -> set { it.copy(trackTilt = v) } } }
-            item { SliderRow("Look-ahead (prediction)", s.latencyFactor, 0f..1.2f, "%.2f") { v -> set { it.copy(latencyFactor = v) } } }
-            item { Toggle("Show detected objects", null, s.showDetections) { v -> set { it.copy(showDetections = v) } } }
-            item { Toggle("Hand signs", "Hold for a second, up to about 3 m away. Palm: start or stop tracking. V: start or stop recording, or take a photo (3 s countdown). Both hands as an L: move to a new spot in the frame, then again to keep it. Uses more battery.", s.gestures) { v -> set { it.copy(gestures = v) } } }
-            item { Toggle("V sign records and takes photos", null, s.gestureRecord) { v -> set { it.copy(gestureRecord = v) } } }
-            item { Toggle("Joystick framing", "OM 7 stick slides where the subject sits in the frame while tracking", s.stickFraming) { v -> set { it.copy(stickFraming = v) } } }
-            item { Text("Centred spot: (%.2f, %.2f), eyes for faces at %.2f. To change it, use the Frame button with tracking off. While tracking, the Frame button moves only this subject, and the Centre button brings it back.".format(s.framingX, s.framingY, s.faceFramingY), color = Color.Gray, fontSize = 12.sp) }
-
-            item { Section("Gimbal") }
-            item { SliderRow("Top speed", s.maxSpeedDps, 20f..120f, "%.0f°/s") { v -> set { it.copy(maxSpeedDps = v) } } }
-            item { SliderRow("Joystick speed", s.joystickSpeedDps, 5f..120f, "%.0f°/s") { v -> set { it.copy(joystickSpeedDps = v) } } }
-            item { Toggle("Invert pan", "Set automatically by the direction check in Gimbal Lab", s.invertPan) { v -> set { it.copy(invertPan = v) } } }
-            item { Toggle("Invert tilt", "For the back camera. The selfie camera flips tilt by itself", s.invertTilt) { v -> set { it.copy(invertTilt = v) } } }
-
-            item { Section("Timelapse, Motionlapse, Pano") }
-            item { Choice("Timelapse interval", listOf(0.5f, 1f, 2f, 3f, 5f, 10f), s.lapseIntervalS, { "${it}s" }) { v -> set { it.copy(lapseIntervalS = v) } } }
-            item { Choice("Hyperlapse speed", listOf(2, 5, 10, 15, 30), s.hyperlapseFactor, { "${it}x" }) { v -> set { it.copy(hyperlapseFactor = v) } } }
-            item { Choice("Motionlapse direction", listOf(-1, 1), s.motionDirection, { if (it < 0) "Left" else "Right" }) { v -> set { it.copy(motionDirection = v) } } }
-            item { SliderRow("Motionlapse angle", s.motionAngleDeg, 10f..300f, "%.0f°") { v -> set { it.copy(motionAngleDeg = v) } } }
-            item { SliderRow("Motionlapse duration", s.motionDurationMin, 0.5f..30f, "%.1f min") { v -> set { it.copy(motionDurationMin = v) } } }
-            item { SliderRow("Pano sweep", s.panoAngleDeg, 60f..300f, "%.0f°") { v -> set { it.copy(panoAngleDeg = v) } } }
-            item { Choice("Pano photos", listOf(3, 5, 7, 9, 12), s.panoShots, { "$it" }) { v -> set { it.copy(panoShots = v) } } }
-
-            item { Section("Display") }
-            item { Toggle("Grid", null, s.grid) { v -> set { it.copy(grid = v) } } }
-            item { Toggle("Histogram", null, s.histogram) { v -> set { it.copy(histogram = v) } } }
-            item { Toggle("Tracker view (debug)", "Shows the small image the tracker sees", s.showTrackerView) { v -> set { it.copy(showTrackerView = v) } } }
-
-            item { Section("Teleprompter") }
-            item { Toggle("Show teleprompter", "Scrolls while recording", s.teleprompter) { v -> set { it.copy(teleprompter = v) } } }
-            item { SliderRow("Scroll speed", s.teleprompterSpeed, 0.3f..4f, "%.1fx") { v -> set { it.copy(teleprompterSpeed = v) } } }
-            item {
-                OutlinedTextField(
-                    value = s.teleprompterText,
-                    onValueChange = { t -> set { it.copy(teleprompterText = t) } },
-                    label = { Text("Script") },
-                    modifier = Modifier.fillMaxWidth().height(160.dp),
-                )
-            }
-            item { Spacer(Modifier.height(40.dp)) }
         }
     }
 }
 
+/** Back arrow and title at the top of a full-screen page. */
 @Composable
-private fun Section(title: String) {
-    Column(Modifier.padding(top = 18.dp, bottom = 4.dp)) {
-        Text(title.uppercase(), color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        HorizontalDivider(color = Color.White.copy(alpha = 0.1f), modifier = Modifier.padding(top = 4.dp))
+fun PageHeader(title: String, onBack: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = topSafe() + 8.dp, start = 10.dp, end = 14.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).pressable("Back", onClick = onBack), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(22.dp)) { iconChevron(Color.White, right = false) }
+        }
+        Text(title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp))
+    }
+}
+
+@Composable
+private fun MainPage(vm: MainViewModel, s: AppSettings, onPage: (SettingsPage) -> Unit) {
+    val set: ((AppSettings) -> AppSettings) -> Unit = { vm.updateSettings(it) }
+    val gimbal by vm.gimbal.status.collectAsStateWithLifecycle()
+    Group("Camera") {
+        Choice("Video quality", VideoPreset.entries.filter { it.fps <= 30 || vm.engine.supports60 }.sortedBy { it.uhd }, s.video, { it.label }) { v -> set { it.copy(video = v) } }
+        Toggle("Record sound", null, s.audio) { v -> set { it.copy(audio = v) } }
+        Toggle("Night photo", "Tracking pauses while it's on. Main lens only", s.nightPhoto) { v -> set { it.copy(nightPhoto = v) } }
+        Toggle("Volume keys take the shot", "Works with a Bluetooth remote too", s.volumeKeyShutter) { v -> set { it.copy(volumeKeyShutter = v) } }
+    }
+    Group("Tracking") {
+        Choice("Follow", SubjectType.entries.toList(), s.subject, { if (it == SubjectType.OBJECT) "Object" else it.label }) { v -> set { it.copy(subject = v) } }
+        Choice("Speed", TrackSpeed.entries.toList(), s.trackSpeed, { it.label }) { v -> set { it.copy(trackSpeed = v) } }
+        Choice("Keep the subject", listOf(true, false), s.keepFraming, { if (it) "Where it was" else "In the centre" }) { v -> set { it.copy(keepFraming = v) } }
+    }
+    Group("Hand signs") {
+        Toggle("Hand signs", "Hold for a second, up to about 3 m away. Palm: track. Both hands as an L: move to a new spot, then again to keep it", s.gestures) { v -> set { it.copy(gestures = v) } }
+        Toggle("V sign takes the shot", "Starts and stops recording, or takes a photo after 3 s", s.gestureRecord) { v -> set { it.copy(gestureRecord = v) } }
+    }
+    Group("More") {
+        PageRow("Gimbal", "Speeds and Gimbal Lab", gimbalName(gimbal.link.state)) { onPage(SettingsPage.GIMBAL) }
+        PageRow("Live view", "Watch from another phone or laptop", if (s.liveView) "On" else "Off") { onPage(SettingsPage.LIVE) }
+        PageRow("Fine-tuning", "The settings you rarely touch", "") { onPage(SettingsPage.FINE) }
+    }
+}
+
+fun gimbalName(state: GimbalLink.State): String = when (state) {
+    GimbalLink.State.READY -> "OM 7"
+    GimbalLink.State.CONNECTING, GimbalLink.State.SETTING_UP -> "Connecting"
+    else -> "No gimbal"
+}
+
+@Composable
+private fun GimbalPage(vm: MainViewModel, s: AppSettings, onOpenLab: () -> Unit) {
+    val set: ((AppSettings) -> AppSettings) -> Unit = { vm.updateSettings(it) }
+    val gimbal by vm.gimbal.status.collectAsStateWithLifecycle()
+    val ready = gimbal.link.state == GimbalLink.State.READY
+    Group("Connection") {
+        PageRow("Gimbal Lab", if (ready) "Tests and the log to copy" else "Connect here. Close DJI Mimo first", if (ready) "Connected" else gimbalName(gimbal.link.state), onOpenLab)
+    }
+    Group("Speeds") {
+        SliderRow("Top speed", s.maxSpeedDps, 20f..120f, "%.0f°/s") { v -> set { it.copy(maxSpeedDps = v) } }
+        SliderRow("Joystick speed", s.joystickSpeedDps, 5f..120f, "%.0f°/s") { v -> set { it.copy(joystickSpeedDps = v) } }
+    }
+    Group("Directions") {
+        Toggle("Flip left and right", "Set by itself by the direction check in Gimbal Lab", s.invertPan) { v -> set { it.copy(invertPan = v) } }
+        Toggle("Flip up and down", "For the back camera. The selfie camera sorts itself out", s.invertTilt) { v -> set { it.copy(invertTilt = v) } }
+    }
+}
+
+@Composable
+private fun LivePage(vm: MainViewModel, s: AppSettings) {
+    val set: ((AppSettings) -> AppSettings) -> Unit = { vm.updateSettings(it) }
+    Group(null) {
+        Toggle("Live view", "Watch and control from any browser on the same Wi-Fi or this phone's hotspot. The QR code is under Tools", s.liveView) { v -> set { it.copy(liveView = v) } }
+        // Changing the size stops the stream; it starts again with the new one.
+        Choice("Sharpness", listOf(false, true), s.liveViewHd, { if (it) "1080p" else "720p" }) { v -> if (v != s.liveViewHd) set { it.copy(liveViewHd = v, liveView = false) } }
+        Note("1080p is sharper, with a little more delay and heat. Changing it turns live view off, so turn it on again after.")
+    }
+}
+
+@Composable
+private fun FinePage(vm: MainViewModel, s: AppSettings) {
+    val set: ((AppSettings) -> AppSettings) -> Unit = { vm.updateSettings(it) }
+    Group("Video files") {
+        Toggle("HEVC (H.265)", "Sharper video at the same file size", s.hevc) { v -> set { it.copy(hevc = v) } }
+        Toggle("High bitrate", "Bigger files, more detail", s.highBitrate) { v -> set { it.copy(highBitrate = v) } }
+    }
+    Group("Tracking") {
+        Toggle("Follow up and down", null, s.trackTilt) { v -> set { it.copy(trackTilt = v) } }
+        Toggle("Gimbal stick moves the framing", "While tracking, the OM 7 stick slides your subject around the frame", s.stickFraming) { v -> set { it.copy(stickFraming = v) } }
+        SliderRow("Slack before it moves", s.deadzoneDeg, 0.5f..8f, "%.1f°") { v -> set { it.copy(deadzoneDeg = v) } }
+        SliderRow("Look-ahead", s.latencyFactor, 0f..1.2f, "%.2f") { v -> set { it.copy(latencyFactor = v) } }
+        Note("\"In the centre\" keeps your subject at %.2f, %.2f (eyes at %.2f for faces). To change it, open Tools, then Framing, with tracking off.".format(s.framingX, s.framingY, s.faceFramingY))
+    }
+    Group("On screen") {
+        Toggle("Show detected objects", null, s.showDetections) { v -> set { it.copy(showDetections = v) } }
+        Toggle("Tracker view", "The small picture the tracker sees, for finding bugs", s.showTrackerView) { v -> set { it.copy(showTrackerView = v) } }
+    }
+}
+
+// ---------------------------------------------------------------- rows
+
+@Composable
+private fun Group(title: String?, content: @Composable () -> Unit) {
+    Column {
+        if (title != null) Text(title, color = SubText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(GroupFill).padding(horizontal = 16.dp, vertical = 6.dp)) { content() }
+    }
+}
+
+@Composable
+private fun Note(text: String) = Text(text, color = SubText, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp))
+
+@Composable
+private fun RowText(title: String, subtitle: String?, modifier: Modifier) {
+    Column(modifier.padding(end = 14.dp)) {
+        Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        if (!subtitle.isNullOrEmpty()) Text(subtitle, color = SubText, fontSize = 14.sp)
+    }
+}
+
+/** A row that opens another page. */
+@Composable
+private fun PageRow(title: String, subtitle: String, value: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).pressable("$title, $value", onClick = onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        RowText(title, subtitle, Modifier.weight(1f))
+        if (value.isNotEmpty()) Text(value, color = SubText, fontSize = 16.sp, modifier = Modifier.padding(end = 6.dp))
+        Canvas(Modifier.size(16.dp)) { iconChevron(SubText, right = true) }
     }
 }
 
 @Composable
 fun Toggle(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 16.dp)) {
-            Text(title, color = Color.White, fontSize = 15.sp)
-            if (subtitle != null) Text(subtitle, color = Color.Gray, fontSize = 12.sp)
-        }
-        Switch(checked = checked, onCheckedChange = onChange)
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        RowText(title, subtitle, Modifier.weight(1f))
+        Switch(
+            checked = checked, onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Ink, checkedTrackColor = Accent, uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = Color(0xFF4A5058), uncheckedBorderColor = Color(0xFF4A5058),
+            ),
+        )
     }
 }
 
 @Composable
 fun <T> Choice(title: String, options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Text(title, color = Color.White, fontSize = 15.sp)
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            options.forEach { o ->
-                val on = o == selected
-                Pill(label(o), color = if (on) Accent else Color(0xFF2A2D33), textColor = if (on) Color.Black else Color.White, onClick = { onSelect(o) })
-            }
-        }
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Seg(options, selected, label, fill = SegFill, onPick = onSelect)
     }
 }
 
 @Composable
 fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRange<Float>, format: String, onChange: (Float) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-        Row {
-            Text(title, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
-            Text(format.format(value), color = Color.Gray, fontSize = 13.sp)
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(format.format(value), color = SubText, fontSize = 15.sp)
         }
         Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range)
     }
@@ -178,12 +234,13 @@ fun ProPanel(vm: MainViewModel, cam: CameraUiState, modifier: Modifier) {
     val m = cam.manual
     val caps = cam.caps
     Column(
-        modifier.widthIn(max = 440.dp).fillMaxWidth().glass(RoundedCornerShape(24.dp), GlassFillStrong).padding(16.dp),
+        modifier.widthIn(max = 440.dp).fillMaxWidth().glass(RoundedCornerShape(24.dp), GlassFillStrong).keepTouches().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Pro", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("Pro", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             TextButton(onClick = { vm.applyManual(com.lochan.omtracker.camera.ManualControls()); vm.engine.setEv(0) }) { Text("All auto") }
+            TextButton(onClick = { vm.togglePro() }) { Text("Done") }
         }
         if (cam.evMax > cam.evMin) {
             SliderRow("Exposure", cam.evIndex.toFloat(), cam.evMin.toFloat()..cam.evMax.toFloat(), "%+.0f") { v -> vm.engine.setEv(v.roundToInt()) }
@@ -232,8 +289,8 @@ fun ProPanel(vm: MainViewModel, cam: CameraUiState, modifier: Modifier) {
             },
         ) { v -> vm.applyManual(m.copy(awbMode = v)) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (m.iso != null || m.shutterNs != null) Pill("Exposure auto", onClick = { vm.applyManual(m.copy(iso = null, shutterNs = null)) })
-            if (m.focusDiopters != null) Pill("Focus auto", onClick = { vm.applyManual(m.copy(focusDiopters = null)) })
+            if (m.iso != null || m.shutterNs != null) StatusChip("Exposure auto", fill = TileFill, onClick = { vm.applyManual(m.copy(iso = null, shutterNs = null)) })
+            if (m.focusDiopters != null) StatusChip("Focus auto", fill = TileFill, onClick = { vm.applyManual(m.copy(focusDiopters = null)) })
         }
     }
 }

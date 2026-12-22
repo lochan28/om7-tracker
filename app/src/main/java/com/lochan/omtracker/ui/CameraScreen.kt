@@ -5,10 +5,19 @@ import android.os.SystemClock
 import androidx.camera.core.CameraSelector
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -27,20 +36,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
@@ -56,7 +56,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -70,13 +69,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lochan.omtracker.camera.CameraUiState
 import com.lochan.omtracker.camera.CaptureMode
 import com.lochan.omtracker.control.ZoomStops
 import com.lochan.omtracker.core.AppSettings
+import com.lochan.omtracker.core.VideoPreset
 import com.lochan.omtracker.gimbal.GimbalController
 import com.lochan.omtracker.gimbal.GimbalLink
 import com.lochan.omtracker.tracking.NRect
@@ -142,26 +141,29 @@ fun CameraScreen(vm: MainViewModel, hasCamera: Boolean, onRequestPermissions: ()
         PreviewOverlay(vm, ui, target, settings, aspect, mirror = ui.lensFacing == CameraSelector.LENS_FACING_FRONT)
 
         ShutterBlink(cam.shots)
-        if (settings.teleprompter) Teleprompter(settings, cam.recording, Modifier.align(Alignment.TopCenter).padding(top = topSafe() + 52.dp))
 
         var showLive by remember { mutableStateOf(false) }
         var showGallery by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-        TopBar(vm, ui, cam, gimbal, target, settings, onOpenLab, Modifier.align(Alignment.TopCenter)) {
-            if (!settings.liveView) vm.settings.update { it.copy(liveView = true) }
-            showLive = true
+        var showTools by remember { mutableStateOf(false) }
+        // The choices for Pano and the timelapse modes; tapping the mode again tucks them away.
+        var showOptions by remember { mutableStateOf(true) }
+        val pickMode: (CaptureMode) -> Unit = { m ->
+            if (m == ui.mode) showOptions = !showOptions else { showOptions = true; vm.setMode(m) }
         }
+        val options = showOptions && !cam.recording && ui.busyText == null && !ui.adjustFraming && (ui.mode == CaptureMode.PANO || ui.mode.isLapse)
+
+        // Dark towards the bottom, so the buttons read over a bright picture.
+        if (!landscape) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(320.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))))
+
+        TopBar(vm, ui, cam, gimbal, target, settings, landscape, onOpenLab, Modifier.align(Alignment.TopCenter)) { showLive = true }
 
         // Turning the phone: the controls for the new shape fade in instead of popping into place.
         androidx.compose.runtime.key(landscape) {
             val fade = remember { androidx.compose.animation.core.Animatable(0f) }
             LaunchedEffect(Unit) { fade.animateTo(1f, androidx.compose.animation.core.tween(260)) }
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }) {
-                if (landscape) {
-                    LeftControls(vm, ui, cam, Modifier.align(Alignment.CenterStart).padding(start = 12.dp))
-                    RightControls(vm, ui, cam, Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { showGallery = true }
-                } else {
-                    PortraitControls(vm, ui, cam, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)) { showGallery = true }
-                }
+                if (landscape) LandscapeControls(vm, ui, cam, settings, options, pickMode, onTools = { showTools = true }, onGallery = { showGallery = true })
+                else PortraitControls(vm, ui, cam, settings, options, pickMode, Modifier.align(Alignment.BottomCenter), onTools = { showTools = true }, onGallery = { showGallery = true })
             }
         }
 
@@ -169,29 +171,39 @@ fun CameraScreen(vm: MainViewModel, hasCamera: Boolean, onRequestPermissions: ()
             Joystick(
                 onMove = { x, y -> vm.setJoystick(x, y) },
                 modifier = Modifier.align(if (landscape) Alignment.BottomStart else Alignment.CenterStart)
-                    .padding(start = if (landscape) 96.dp else 16.dp, bottom = if (landscape) 16.dp else 0.dp),
+                    .padding(start = if (landscape) SIDE_BAND + 12.dp else 16.dp, bottom = if (landscape) 72.dp else 0.dp),
             )
         }
-        if (ui.showPro) ProPanel(vm, cam, Modifier.align(if (landscape) Alignment.BottomCenter else Alignment.Center).padding(horizontal = 12.dp, vertical = 8.dp))
-        if (settings.showTrackerView) TrackerView(vm, Modifier.align(Alignment.BottomEnd).padding(end = if (landscape) 120.dp else 8.dp, bottom = if (landscape) 8.dp else 380.dp))
-        if (settings.histogram) Histogram(vm, Modifier.align(Alignment.TopEnd).padding(top = topSafe() + 52.dp, end = if (landscape) 120.dp else 12.dp))
+        if (ui.showPro) {
+            ProPanel(
+                vm, cam,
+                Modifier.align(if (landscape) Alignment.BottomCenter else Alignment.Center)
+                    .padding(start = 12.dp, end = 12.dp, top = if (landscape) topSafe() + 60.dp else 0.dp, bottom = if (landscape) 68.dp else 0.dp),
+            )
+        }
+        if (settings.showTrackerView) TrackerView(vm, Modifier.align(Alignment.BottomEnd).padding(end = if (landscape) SIDE_BAND + 64.dp else 8.dp, bottom = if (landscape) 68.dp else 250.dp))
 
         if (ui.countdown > 0) {
             Text("${ui.countdown}", fontSize = 110.sp, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
         }
         ui.busyText?.let { Box(Modifier.align(Alignment.Center).offset(y = 90.dp)) { StatusChip(it, dot = Warn) } }
-        if (showLive) LiveSheet(vm, Modifier.align(Alignment.Center)) { showLive = false }
         ui.sign?.let {
             Text(
                 it, color = Color.White, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = topSafe() + 110.dp, start = 24.dp, end = 24.dp).glass(RoundedCornerShape(24.dp), GlassFillStrong).padding(horizontal = 22.dp, vertical = 14.dp),
             )
         }
+        if (showTools) {
+            SheetHost({ showTools = false }) { m ->
+                ToolsSheet(vm, ui, cam, settings, landscape, m, onLive = { showTools = false; vm.settings.update { it.copy(liveView = true) }; showLive = true }) { showTools = false }
+            }
+        }
+        if (showLive) SheetHost({ showLive = false }) { m -> LiveSheet(vm, landscape, m) { showLive = false } }
         if (showGallery) GallerySheet(vm) { showGallery = false }
         if (ui.showFind) FindSheet(vm, Modifier.align(Alignment.Center))
-        if (ui.showSettings) SettingsPanel(vm, settings, onClose = { vm.showSettings(false) })
+        ui.settingsPage?.let { SettingsPanel(vm, settings, it, onPage = vm::openSettings, onOpenLab = onOpenLab) }
         // Last, so it also shows over Settings and the gallery.
-        ui.message?.let { Box(Modifier.align(if (landscape) Alignment.BottomCenter else Alignment.Center).padding(bottom = if (landscape) 24.dp else 0.dp).offset(y = if (landscape) 0.dp else 150.dp)) { StatusChip(it, fill = GlassFillStrong) } }
+        ui.message?.let { Box(Modifier.align(if (landscape) Alignment.BottomCenter else Alignment.Center).padding(bottom = if (landscape) 68.dp else 0.dp).offset(y = if (landscape) 0.dp else 150.dp)) { StatusChip(it, fill = GlassFillStrong) } }
     }
 }
 
@@ -353,24 +365,38 @@ private fun PreviewOverlay(vm: MainViewModel, ui: MainViewModel.UiState, target:
                     TrackStatus.LOST -> Warn
                     else -> Color.White
                 }
-                drawBox(mapper, b, color, 3.dp.toPx())
-                drawCircle(color, 5.dp.toPx(), mapper.toView(target.aimX, target.aimY))
+                drawCorners(mapper, b, color, 3.dp.toPx())
             }
-            if (ui.tracking || adjust) {
+            if (adjust) {
                 val f = (if (ui.tracking) vm.trackingCtl.framing.now(settings.framingX, if (target.label == "face") settings.faceFramingY else settings.framingY)
                 else floatArrayOf(settings.framingX, settings.framingY)).let { mapper.toView(it[0], it[1]) }
-                val s = if (adjust) 22.dp.toPx() else 10.dp.toPx()
-                val c = Accent.copy(alpha = if (adjust) 1f else 0.7f)
-                drawLine(c, Offset(f.x - s, f.y), Offset(f.x + s, f.y), 2.dp.toPx())
-                drawLine(c, Offset(f.x, f.y - s), Offset(f.x, f.y + s), 2.dp.toPx())
-                if (adjust) drawCircle(c, s, f, style = Stroke(2.dp.toPx()))
+                val s = 22.dp.toPx()
+                drawLine(Accent, Offset(f.x - s, f.y), Offset(f.x + s, f.y), 2.dp.toPx())
+                drawLine(Accent, Offset(f.x, f.y - s), Offset(f.x, f.y + s), 2.dp.toPx())
+                drawCircle(Accent, s, f, style = Stroke(2.dp.toPx()))
             }
         }
-        if (adjust) {
-            Pill("Drag to set where your subject sits in the frame. Tap Frame again when done.", Modifier.align(Alignment.BottomCenter).padding(bottom = 120.dp))
-        }
-        target.note?.let { if (ui.tracking) Pill(it, Modifier.align(Alignment.TopCenter).padding(top = topSafe() + 52.dp)) }
+        target.note?.let { if (ui.tracking) StatusChip(it, Modifier.align(Alignment.TopCenter).padding(top = topSafe() + 100.dp)) }
     }
+}
+
+/** Rounded brackets at the four corners: shows who is followed without boxing them in. */
+private fun DrawScope.drawCorners(m: PreviewMapper, b: NRect, c: Color, stroke: Float) {
+    val p1 = m.toView(b.l, b.t)
+    val p2 = m.toView(b.r, b.b)
+    val l = minOf(p1.x, p2.x); val t = minOf(p1.y, p2.y); val r = maxOf(p1.x, p2.x); val bt = maxOf(p1.y, p2.y)
+    val arm = minOf(24.dp.toPx(), (r - l) * 0.35f, (bt - t) * 0.35f)
+    val k = arm * 0.42f
+    val path = Path()
+    // From each corner, the brackets run inwards: [dx], [dy] say which way that is.
+    fun corner(x: Float, y: Float, dx: Float, dy: Float) {
+        path.moveTo(x, y + dy * arm)
+        path.lineTo(x, y + dy * k)
+        path.quadraticBezierTo(x, y, x + dx * k, y)
+        path.lineTo(x + dx * arm, y)
+    }
+    corner(l, t, 1f, 1f); corner(r, t, -1f, 1f); corner(r, bt, -1f, -1f); corner(l, bt, 1f, -1f)
+    drawPath(path, c, style = Stroke(stroke, cap = StrokeCap.Round))
 }
 
 private fun DrawScope.drawBox(m: PreviewMapper, b: NRect, c: Color, stroke: Float) {
@@ -381,6 +407,9 @@ private fun DrawScope.drawBox(m: PreviewMapper, b: NRect, c: Color, stroke: Floa
 
 // ---------------------------------------------------------------- top bar
 
+/** Room beside the picture when the phone is on its side: Track and Tools go left, the shutter right. */
+private val SIDE_BAND = 88.dp
+
 @Composable
 private fun TopBar(
     vm: MainViewModel,
@@ -389,47 +418,62 @@ private fun TopBar(
     gimbal: GimbalController.Status,
     target: TargetState,
     settings: AppSettings,
+    landscape: Boolean,
     onOpenLab: () -> Unit,
     modifier: Modifier,
-    onLive: () -> Unit = {},
+    onLive: () -> Unit,
 ) {
-    Column(modifier.fillMaxWidth().padding(top = topSafe()).padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val (gText, gDot) = when (gimbal.link.state) {
-                GimbalLink.State.READY -> "OM 7" to Ok
-                GimbalLink.State.CONNECTING, GimbalLink.State.SETTING_UP -> "Connecting" to Warn
-                else -> "No gimbal" to Color(0xFF9CA3AF)
+    val side = if (landscape) SIDE_BAND + 12.dp else 12.dp
+    Column(modifier.fillMaxWidth().padding(top = topSafe()).padding(horizontal = side, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // The two ends share the room equally, so the middle stays centred and nothing is pushed off the screen.
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val name = gimbalName(gimbal.link.state)
+                val dot = when (gimbal.link.state) {
+                    GimbalLink.State.READY -> Ok
+                    GimbalLink.State.CONNECTING, GimbalLink.State.SETTING_UP -> Warn
+                    else -> Color(0xFF9CA3AF)
+                }
+                StatusChip(name, dot = dot, onClick = { vm.openSettings(SettingsPage.GIMBAL) }, desc = "Gimbal: $name")
+                if (landscape && !cam.recording) QualityChip(vm, ui, cam, settings)
             }
-            StatusChip(gText, dot = gDot, onClick = onOpenLab, desc = "Gimbal: $gText. Open Gimbal Lab")
-            if (cam.recording) RecordingPill(cam, vm)
-            // Takes only the room that's left, so a long label can never push the buttons off the screen.
-            Box(Modifier.weight(1f)) {
-                if (!cam.recording) StatusChip(cam.videoLabel.ifEmpty { "…" }, onClick = { vm.showSettings(true) }, desc = "Quality ${cam.videoLabel}. Change in settings")
+            if (cam.recording) RecordingPill(cam, vm) else if (!landscape) QualityChip(vm, ui, cam, settings)
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+                if (!cam.recording) GlassIconButton("Settings", size = 44.dp, onClick = { vm.openSettings(SettingsPage.MAIN) }) { iconGear(it) }
             }
-            val liveOn by vm.liveView.state.collectAsStateWithLifecycle()
-            GlassIconButton("Live view: show the QR code to watch from another device", active = liveOn.running, size = 44.dp, onClick = onLive) { iconQr(it) }
-            GlassIconButton("Gimbal Lab", size = 44.dp, onClick = onOpenLab) { iconWrench(it) }
-            GlassIconButton("Settings", size = 44.dp, onClick = { vm.showSettings(true) }) { iconGear(it) }
         }
-        // Second line only when there's something to say: tracking state, an error, a crash log.
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-            if (ui.tracking) {
+        // More lines only when there's something to say: tracking state, live view, an error, a crash log.
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (ui.adjustFraming) StatusChip("Drag to where your subject should sit", dot = Accent)
+            else if (ui.tracking) {
                 val (label, dot) = when (target.status) {
-                    TrackStatus.TRACKING -> (if (target.follow == FollowMode.COAST) "Following · out of sight" else "Tracking ${target.label}") to Accent
-                    TrackStatus.LOST -> "Holding · looking for it" to Warn
+                    TrackStatus.TRACKING -> (if (target.follow == FollowMode.COAST) "Following, out of sight" else "Following ${target.label}") to Accent
+                    TrackStatus.LOST -> "Holding, looking for it" to Warn
                     TrackStatus.SEARCHING -> "Looking for a subject" to Warn
                     TrackStatus.IDLE -> "Tracking on" to Accent
                 }
                 StatusChip(label, dot = dot)
             }
-            if (ui.adjustFraming) StatusChip("Drag to set where the subject sits", dot = Accent)
             val live by vm.liveView.state.collectAsStateWithLifecycle()
-            if (live.running) StatusChip("Live · ${live.url?.removePrefix("http://")}" + if (live.viewers > 0) " · ${live.viewers} watching" else "", dot = if (live.viewers > 0) RecRed else Ok)
+            if (live.running) StatusChip(if (live.viewers > 0) "Live, ${live.viewers} watching" else "Live view on", dot = if (live.viewers > 0) RecRed else Ok, onClick = onLive, desc = "Live view: show the QR code")
             live.error?.let { StatusChip(it, fill = Danger.copy(alpha = 0.85f)) }
             cam.error?.let { StatusChip(it, fill = Danger.copy(alpha = 0.85f)) }
             if (ui.crashed) StatusChip("Crash log ready", fill = Danger.copy(alpha = 0.85f), onClick = onOpenLab)
         }
     }
+}
+
+/** What's being shot; for video, a tap goes to the next quality. */
+@Composable
+private fun QualityChip(vm: MainViewModel, ui: MainViewModel.UiState, cam: CameraUiState, settings: AppSettings) {
+    val label = cam.videoLabel.removeSuffix(" HEVC").ifEmpty { "…" }
+    if (ui.mode != CaptureMode.VIDEO && ui.mode != CaptureMode.DYNAMIC_ZOOM) { StatusChip(label); return }
+    StatusChip(label, onClick = {
+        val all = VideoPreset.entries.filter { it.fps <= 30 || vm.engine.supports60 }
+        val next = all[(all.indexOf(settings.video) + 1) % all.size]
+        vm.updateSettings { it.copy(video = next) }
+        vm.toast(if (next.uhd && cam.direct && abs(cam.lensFactor - 1f) > 0.1f) "4K is for the main lens. This one films in 1080p" else "Video in ${next.label}")
+    }, desc = "Quality $label. Tap to change")
 }
 
 @Composable
@@ -445,7 +489,7 @@ private fun RecordingPill(cam: CameraUiState, vm: MainViewModel) {
     val blink = (now / 500) % 2 == 0L
     val text = if (cam.lapse) {
         val frames = vm.engine.processor.lapseFrames
-        "%d:%02d · %d frames · %.1fs".format(secs / 60, secs % 60, frames, frames / 30f)
+        "%d:%02d, %d frames, %.1f s".format(secs / 60, secs % 60, frames, frames / 30f)
     } else {
         "%d:%02d".format(secs / 60, secs % 60)
     }
@@ -454,15 +498,8 @@ private fun RecordingPill(cam: CameraUiState, vm: MainViewModel) {
 
 // ---------------------------------------------------------------- controls
 
-private fun modeName(m: CaptureMode) = when (m) {
-    CaptureMode.PANO -> "Pano"
-    CaptureMode.PHOTO -> "Photo"
-    CaptureMode.VIDEO -> "Video"
-    CaptureMode.DYNAMIC_ZOOM -> "Dolly zoom"
-    CaptureMode.TIMELAPSE -> "Timelapse"
-    CaptureMode.HYPERLAPSE -> "Hyperlapse"
-    CaptureMode.MOTIONLAPSE -> "Motionlapse"
-}
+/** The modes along the bottom. The three timelapses share one, and are picked just above the shutter. */
+private val MODES = listOf(CaptureMode.PANO to "Pano", CaptureMode.PHOTO to "Photo", CaptureMode.VIDEO to "Video", CaptureMode.TIMELAPSE to "Timelapse", CaptureMode.DYNAMIC_ZOOM to "Dolly")
 
 @Composable
 private fun ZoomChips(vm: MainViewModel, cam: CameraUiState, vertical: Boolean) {
@@ -478,28 +515,84 @@ private fun ZoomChips(vm: MainViewModel, cam: CameraUiState, vertical: Boolean) 
         }
     }
     val hl = if (sel >= 0) sel else stops.indexOfLast { it <= cam.zoom }.coerceAtLeast(0)
-    Segmented(labels, hl, vertical, stops.map { "Zoom %.1f times".format(it) }) { i -> vm.engine.setZoom(stops[i], switchLens = true) }
+    ZoomBar(labels, hl, vertical, stops.map { "Zoom %.1f times".format(it) }) { i -> vm.engine.setZoom(stops[i], switchLens = true) }
 }
 
 @Composable
-private fun ModeStrip(vm: MainViewModel, ui: MainViewModel.UiState, vertical: Boolean, modifier: Modifier = Modifier) {
-    val modes = CaptureMode.entries.toList()
-    val idx = modes.indexOf(ui.mode)
-    val state = androidx.compose.foundation.lazy.rememberLazyListState()
-    LaunchedEffect(idx) { state.animateScrollToItem((idx - 1).coerceAtLeast(0)) }
-    val item: @Composable (CaptureMode) -> Unit = { m ->
-        val on = m == ui.mode
-        val bg by androidx.compose.animation.animateColorAsState(if (on) GlassChip else Color.Transparent, label = "mode")
-        Box(
-            Modifier.height(40.dp).pressable("${modeName(m)} mode", selected = on, role = androidx.compose.ui.semantics.Role.Tab, haptic = Feel::tick) { vm.setMode(m) }
-                .clip(RoundedCornerShape(20.dp)).background(bg).padding(horizontal = 14.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(modeName(m), color = if (on) Color.White else Color.White.copy(alpha = 0.7f), fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+private fun ModeStrip(ui: MainViewModel.UiState, onPick: (CaptureMode) -> Unit, modifier: Modifier = Modifier, stretch: Boolean = true, pad: Dp = 12.dp) {
+    BoxWithConstraints(modifier) {
+        // All five fit on one line; with very large text the row scrolls instead.
+        Row(Modifier.horizontalScroll(rememberScrollState()).widthIn(min = if (stretch) maxWidth else 0.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            MODES.forEach { (m, name) ->
+                val on = m == ui.mode || (m == CaptureMode.TIMELAPSE && ui.mode.isLapse)
+                Box(
+                    Modifier.height(44.dp).pressable("$name mode", selected = on, role = androidx.compose.ui.semantics.Role.Tab, haptic = Feel::tick) { onPick(if (on) ui.mode else m) }
+                        .drawBehind { if (on) drawRect(Color.White, Offset(0f, size.height - 3.dp.toPx()), Size(size.width, 3.dp.toPx())) }
+                        .padding(horizontal = pad),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(name, color = if (on) Color.White else Color(0xFFC4CACF), fontSize = 16.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1)
+                }
+            }
         }
     }
-    if (vertical) LazyColumn(modifier, state = state, horizontalAlignment = Alignment.CenterHorizontally) { items(modes) { item(it) } }
-    else LazyRow(modifier, state = state, horizontalArrangement = Arrangement.spacedBy(2.dp)) { items(modes) { item(it) } }
+}
+
+/** What to choose before a pano or a timelapse, right where it's shot. */
+@Composable
+private fun ModeOptions(vm: MainViewModel, mode: CaptureMode, s: AppSettings, modifier: Modifier = Modifier) {
+    val set: ((AppSettings) -> AppSettings) -> Unit = { vm.updateSettings(it) }
+    Column(
+        modifier.widthIn(max = 460.dp).fillMaxWidth().glass(RoundedCornerShape(24.dp), GlassFillStrong).keepTouches().verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (mode.isLapse) {
+            Seg(listOf(CaptureMode.TIMELAPSE, CaptureMode.HYPERLAPSE, CaptureMode.MOTIONLAPSE), mode, {
+                when (it) { CaptureMode.HYPERLAPSE -> "Hyperlapse"; CaptureMode.MOTIONLAPSE -> "Motionlapse"; else -> "Timelapse" }
+            }) { vm.setMode(it) }
+        }
+        when (mode) {
+            CaptureMode.HYPERLAPSE -> {
+                OptionLabel("Speed", "10 min makes a ${duration(600f / s.hyperlapseFactor)} clip")
+                Seg(listOf(2, 5, 10, 15, 30), s.hyperlapseFactor, { "$it×" }) { v -> set { it.copy(hyperlapseFactor = v) } }
+            }
+            CaptureMode.TIMELAPSE, CaptureMode.MOTIONLAPSE -> {
+                val filmed = if (mode == CaptureMode.MOTIONLAPSE) s.motionDurationMin * 60f else 600f
+                OptionLabel("A photo every", "${duration(filmed)} makes a ${duration(filmed / s.lapseIntervalS / 30f)} clip")
+                Seg(listOf(0.5f, 1f, 2f, 3f, 5f, 10f), s.lapseIntervalS, { if (it < 1f) "$it s" else "${it.roundToInt()} s" }) { v -> set { it.copy(lapseIntervalS = v) } }
+                if (mode == CaptureMode.MOTIONLAPSE) {
+                    OptionLabel("Gimbal turns", "")
+                    Seg(listOf(-1, 1), s.motionDirection, { if (it < 0) "Left" else "Right" }) { v -> set { it.copy(motionDirection = v) } }
+                    SliderRow("How far", s.motionAngleDeg, 10f..300f, "%.0f°") { v -> set { it.copy(motionAngleDeg = v) } }
+                    SliderRow("For how long", s.motionDurationMin, 0.5f..30f, "%.1f min") { v -> set { it.copy(motionDurationMin = v) } }
+                }
+            }
+            CaptureMode.PANO -> {
+                OptionLabel("Photos", "Needs the gimbal")
+                Seg(listOf(3, 5, 7, 9, 12), s.panoShots, { "$it" }) { v -> set { it.copy(panoShots = v) } }
+                SliderRow("How wide", s.panoAngleDeg, 60f..300f, "%.0f°") { v -> set { it.copy(panoAngleDeg = v) } }
+            }
+            else -> {}
+        }
+    }
+}
+
+@Composable
+private fun OptionLabel(title: String, hint: String) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+        Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text(hint, color = SubText, fontSize = 15.sp)
+    }
+}
+
+/** "10 s", "10 min" or "1 min 20 s". */
+private fun duration(seconds: Float): String {
+    val t = seconds.roundToInt()
+    return when {
+        t < 60 -> "$t s"
+        t % 60 == 0 -> "${t / 60} min"
+        else -> "${t / 60} min ${t % 60} s"
+    }
 }
 
 /** Last photo or clip as a small rounded thumbnail; tap to open it. */
@@ -520,8 +613,8 @@ private fun GalleryButton(vm: MainViewModel, onGallery: () -> Unit) {
         }
     }
     Box(
-        Modifier.size(52.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.pressable("Open your photos and videos", onClick = onGallery).clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF3A434C)).border(2.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(14.dp)),
+        Modifier.size(48.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.pressable("Open your photos and videos", onClick = onGallery).clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF3A434C)).border(2.dp, Color.White, RoundedCornerShape(14.dp)),
     ) {
         thumb?.let { androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
     }
@@ -529,93 +622,134 @@ private fun GalleryButton(vm: MainViewModel, onGallery: () -> Unit) {
 
 @Composable
 private fun FlipButton(vm: MainViewModel) {
-    GlassIconButton("Switch front or back camera", size = 52.dp, onClick = { vm.switchCamera() }) { iconFlip(it) }
+    GlassIconButton("Switch front or back camera", size = 48.dp, onClick = { vm.switchCamera() }) { iconFlip(it) }
 }
 
-/** Main tools: Track, Pro, Frame and More (Centre, Stick, Lens live in More). */
 @Composable
-private fun Tools(vm: MainViewModel, ui: MainViewModel.UiState, more: Boolean, onMore: () -> Unit, vertical: Boolean) {
-    if (vertical) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ToolTile("Track", ui.tracking, Modifier.width(96.dp), "Tracking", onClick = { vm.toggleTracking() }) { iconTarget(it) }
-            ToolTile("Pro", ui.showPro, Modifier.width(96.dp), "Pro controls", onClick = { vm.togglePro() }) { iconSliders(it) }
-            ToolTile("Frame", ui.adjustFraming, Modifier.width(96.dp), "Set framing", onClick = { vm.toggleAdjustFraming() }) { iconFrame(it) }
-            ToolTile("More", more, Modifier.width(96.dp), "More tools", onClick = onMore) { iconMore(it) }
-        }
-    } else {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ToolTile("Track", ui.tracking, Modifier.weight(1.25f), "Tracking", onClick = { vm.toggleTracking() }) { iconTarget(it) }
-            ToolTile("Pro", ui.showPro, Modifier.weight(1f), "Pro controls", onClick = { vm.togglePro() }) { iconSliders(it) }
-            ToolTile("Frame", ui.adjustFraming, Modifier.weight(1f), "Set framing", onClick = { vm.toggleAdjustFraming() }) { iconFrame(it) }
-            ToolTile("", more, Modifier.weight(0.6f), "More tools", onClick = onMore) { iconMore(it) }
-        }
-    }
-}
+private fun TrackButton(vm: MainViewModel, ui: MainViewModel.UiState) =
+    NamedButton("Track", ui.tracking, "Tracking", onClick = { vm.toggleTracking() }) { iconTarget(it) }
 
-/** The "More" tray: the less-used tools, each with its name. */
 @Composable
-private fun MoreTray(vm: MainViewModel, ui: MainViewModel.UiState, vertical: Boolean) {
-    val signs by vm.settings.flow.collectAsStateWithLifecycle()
-    val items: List<@Composable (Modifier) -> Unit> = listOf(
-        { m -> ToolTile("Centre", false, m, "Recentre the gimbal", onClick = { vm.recenter() }) { iconCentre(it) } },
-        { m -> ToolTile("Stick", ui.showJoystick, m, "On-screen joystick", onClick = { vm.toggleJoystick() }) { iconStick(it) } },
-        { m -> ToolTile("Lens", false, m, "Next lens", onClick = { vm.cycleLens() }) { iconLens(it) } },
-        { m -> ToolTile("Find", ui.showFind, m, "Find and track something by name", onClick = { vm.showFind(true) }) { iconTarget(it) } },
-        { m -> ToolTile("Signs", signs.gestures, m, "Hand signs: palm to track, V to record, double L to reframe", onClick = { vm.toggleGestures() }) { iconHand(it) } },
+private fun ToolsButton(onTools: () -> Unit) = NamedButton("Tools", false, onClick = onTools) { iconTools(it) }
+
+/** Move your subject to another spot in the frame ("Done" when it's there). */
+@Composable
+private fun MoveChip(vm: MainViewModel, ui: MainViewModel.UiState) {
+    val on = ui.adjustFraming
+    StatusChip(
+        if (on) "Done" else "Move", fill = if (on) Accent else GlassFill, textColor = if (on) Ink else Color.White,
+        onClick = { vm.toggleAdjustFraming() }, desc = if (on) "Done moving the framing" else "Move your subject in the frame",
     )
-    if (vertical) Column(Modifier.glass(RoundedCornerShape(22.dp)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { items.forEach { it(Modifier.width(96.dp)) } }
-    else Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) { items.forEach { it(Modifier.weight(1f)) } }
 }
 
 @Composable
-private fun LeftControls(vm: MainViewModel, ui: MainViewModel.UiState, cam: CameraUiState, modifier: Modifier) {
-    var more by remember { mutableStateOf(false) }
-    Row(modifier.navigationBarsPadding(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        ZoomChips(vm, cam, vertical = true)
-        Column(Modifier.glass(RoundedCornerShape(24.dp)).padding(8.dp)) { Tools(vm, ui, more, { more = !more }, vertical = true) }
-        androidx.compose.animation.AnimatedVisibility(more) { MoreTray(vm, ui, vertical = true) }
-    }
-}
+private fun CentreChip(vm: MainViewModel) = StatusChip("Centre", onClick = { vm.recenter() }, desc = "Back to the normal framing")
 
 @Composable
-private fun RightControls(vm: MainViewModel, ui: MainViewModel.UiState, cam: CameraUiState, modifier: Modifier, onGallery: () -> Unit) {
-    Column(
-        modifier.navigationBarsPadding().width(132.dp).glass(RoundedCornerShape(28.dp)).padding(vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        ModeStrip(vm, ui, vertical = true, modifier = Modifier.height(150.dp))
-        GlassShutter(ui.mode.isPhoto, cam.recording, ui.busyText != null) { vm.onShutter() }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GalleryButton(vm, onGallery)
-            FlipButton(vm)
+private fun PortraitControls(
+    vm: MainViewModel, ui: MainViewModel.UiState, cam: CameraUiState, settings: AppSettings, options: Boolean,
+    onMode: (CaptureMode) -> Unit, modifier: Modifier, onTools: () -> Unit, onGallery: () -> Unit,
+) {
+    Column(modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (options) ModeOptions(vm, ui.mode, settings, Modifier.padding(horizontal = 12.dp).heightIn(max = 400.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (ui.tracking || ui.adjustFraming) MoveChip(vm, ui)
+            ZoomChips(vm, cam, vertical = false)
+            if (ui.tracking) CentreChip(vm)
         }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            // While recording, what can't be used steps aside; the rest stays where it was.
+            if (cam.recording) Spacer(Modifier.size(48.dp)) else GalleryButton(vm, onGallery)
+            TrackButton(vm, ui)
+            GlassShutter(ui.mode.isPhoto, cam.recording, ui.busyText != null) { vm.onShutter() }
+            ToolsButton(onTools)
+            if (cam.recording) Spacer(Modifier.size(48.dp)) else FlipButton(vm)
+        }
+        if (cam.recording) Spacer(Modifier.height(44.dp)) else ModeStrip(ui, onMode, Modifier.fillMaxWidth().padding(horizontal = 8.dp))
     }
 }
 
 @Composable
-private fun PortraitControls(vm: MainViewModel, ui: MainViewModel.UiState, cam: CameraUiState, modifier: Modifier, onGallery: () -> Unit) {
-    var more by remember { mutableStateOf(false) }
-    Column(modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ZoomChips(vm, cam, vertical = false)
-        androidx.compose.animation.AnimatedVisibility(more) { MoreTray(vm, ui, vertical = false) }
+private fun LandscapeControls(
+    vm: MainViewModel, ui: MainViewModel.UiState, cam: CameraUiState, settings: AppSettings, options: Boolean,
+    onMode: (CaptureMode) -> Unit, onTools: () -> Unit, onGallery: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize().navigationBarsPadding()) {
+        Column(Modifier.align(Alignment.CenterStart).width(SIDE_BAND), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(22.dp)) {
+            TrackButton(vm, ui)
+            ToolsButton(onTools)
+        }
         Column(
-            Modifier.fillMaxWidth().glass(RoundedCornerShape(30.dp), GlassFillStrong).padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            Modifier.align(Alignment.CenterEnd).width(SIDE_BAND).fillMaxHeight().padding(vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            ModeStrip(vm, ui, vertical = false)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                GalleryButton(vm, onGallery)
-                GlassShutter(ui.mode.isPhoto, cam.recording, ui.busyText != null) { vm.onShutter() }
-                FlipButton(vm)
+            if (cam.recording) Spacer(Modifier.size(48.dp)) else FlipButton(vm)
+            GlassShutter(ui.mode.isPhoto, cam.recording, ui.busyText != null) { vm.onShutter() }
+            if (cam.recording) Spacer(Modifier.size(48.dp)) else GalleryButton(vm, onGallery)
+        }
+        Box(Modifier.align(Alignment.CenterEnd).padding(end = SIDE_BAND + 12.dp)) { ZoomChips(vm, cam, vertical = true) }
+        Row(Modifier.align(Alignment.BottomStart).padding(start = SIDE_BAND + 12.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (ui.tracking || ui.adjustFraming) MoveChip(vm, ui)
+            if (ui.tracking) CentreChip(vm)
+        }
+        if (!cam.recording) {
+            Box(Modifier.align(Alignment.BottomEnd).padding(end = SIDE_BAND + 12.dp, bottom = 12.dp).glass(RoundedCornerShape(22.dp)).padding(horizontal = 4.dp)) {
+                ModeStrip(ui, onMode, stretch = false, pad = 9.dp)
             }
-            Tools(vm, ui, more, { more = !more }, vertical = false)
+        }
+        if (options) ModeOptions(vm, ui.mode, settings, Modifier.align(Alignment.BottomCenter).padding(start = SIDE_BAND, end = SIDE_BAND + 64.dp, top = topSafe() + 60.dp, bottom = 68.dp))
+    }
+}
+
+// ---------------------------------------------------------------- tools
+
+/** Darkens the picture behind a sheet; a tap outside or the back gesture closes it. */
+@Composable
+private fun SheetHost(onClose: () -> Unit, sheet: @Composable (Modifier) -> Unit) {
+    androidx.activity.compose.BackHandler(onBack = onClose)
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).pointerInput(Unit) { detectTapGestures { onClose() } })
+        sheet(Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+/** Everything that isn't needed for every shot, each with what it's set to. */
+@Composable
+private fun ToolsSheet(
+    vm: MainViewModel, ui: MainViewModel.UiState, cam: CameraUiState, s: AppSettings, landscape: Boolean, modifier: Modifier,
+    onLive: () -> Unit, onClose: () -> Unit,
+) {
+    val live by vm.liveView.state.collectAsStateWithLifecycle()
+    val manual = cam.manual != com.lochan.omtracker.camera.ManualControls() || cam.evIndex != 0
+    val onOff = { on: Boolean -> if (on) "On" else "Off" }
+    val tiles: List<@Composable (Modifier) -> Unit> = listOf(
+        { m -> ToolTile("Framing", "Set the spot", ui.adjustFraming, m, onClick = { onClose(); vm.toggleAdjustFraming() }) { iconFrame(it) } },
+        { m -> ToolTile("Centre", if (ui.tracking) "Normal framing" else "Gimbal forward", false, m, onClick = { onClose(); vm.recenter() }) { iconCentre(it) } },
+        { m -> ToolTile("Joystick", if (ui.showJoystick) "On" else "On screen", ui.showJoystick, m, onClick = { onClose(); vm.toggleJoystick() }) { iconStick(it) } },
+        { m -> ToolTile("Find", "By name", false, m, onClick = { onClose(); vm.showFind(true) }) { iconSearch(it) } },
+        { m -> ToolTile("Hand signs", onOff(s.gestures), s.gestures, m, onClick = { vm.updateSettings { it.copy(gestures = !it.gestures) } }) { iconHand(it) } },
+        { m -> ToolTile("Live view", onOff(live.running), live.running, m, onClick = onLive) { iconLive(it) } },
+        { m ->
+            ToolTile("Timer", if (s.countdownS == 0) "Off" else "${s.countdownS} s", s.countdownS > 0, m, onClick = {
+                val steps = listOf(0, 3, 5, 10)
+                vm.updateSettings { it.copy(countdownS = steps[(steps.indexOf(it.countdownS) + 1) % steps.size]) }
+            }) { iconTimer(it) }
+        },
+        { m -> ToolTile("Pro", if (manual) "Changed" else "Auto", ui.showPro || manual, m, onClick = { onClose(); vm.togglePro() }) { iconSliders(it) } },
+        { m -> ToolTile("Grid", onOff(s.grid), s.grid, m, onClick = { vm.updateSettings { it.copy(grid = !it.grid) } }) { iconGrid(it) } },
+    )
+    val perRow = if (landscape) 5 else 3
+    BottomSheet("Tools", modifier, onClose) {
+        tiles.chunked(perRow).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { it(Modifier.weight(1f)) }
+                repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
+            }
         }
     }
 }
 
-// ---------------------------------------------------------------- joystick, tracker view, histogram, teleprompter
+// ---------------------------------------------------------------- joystick, tracker view
 
 @Composable
 fun Joystick(onMove: (Float, Float) -> Unit, modifier: Modifier = Modifier) {
@@ -655,57 +789,16 @@ private fun TrackerView(vm: MainViewModel, modifier: Modifier) {
     }
 }
 
-@Composable
-private fun Histogram(vm: MainViewModel, modifier: Modifier) {
-    val bins by vm.tracker.histogram.collectAsStateWithLifecycle()
-    val data = bins ?: return
-    Canvas(modifier.size(width = 128.dp, height = 56.dp).background(Panel, RoundedCornerShape(6.dp))) {
-        val max = (data.maxOrNull() ?: 1).coerceAtLeast(1).toFloat()
-        val bw = size.width / data.size
-        data.forEachIndexed { i, v ->
-            val h = size.height * v / max
-            drawRect(Color.White.copy(alpha = 0.8f), Offset(i * bw, size.height - h), Size(bw, h))
-        }
-    }
-}
-
-@Composable
-private fun Teleprompter(settings: AppSettings, recording: Boolean, modifier: Modifier) {
-    val scroll = rememberScrollState()
-    LaunchedEffect(recording, settings.teleprompterSpeed, settings.teleprompterText) {
-        if (!recording) {
-            scroll.scrollTo(0)
-            return@LaunchedEffect
-        }
-        while (true) {
-            delay(50)
-            scroll.scrollTo((scroll.value + (2 * settings.teleprompterSpeed).roundToInt().coerceAtLeast(1)).coerceAtMost(scroll.maxValue))
-        }
-    }
-    Box(modifier.fillMaxWidth(0.6f).height(140.dp).background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(10.dp)).padding(12.dp)) {
-        Text(
-            settings.teleprompterText,
-            color = Color.White,
-            fontSize = 22.sp,
-            lineHeight = 30.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().verticalScroll(scroll),
-        )
-    }
-}
-
-
-/** Live view card: QR code of the page's link, the link, who's watching, and a stop button. */
 /** "Track by name": type what to follow; Mirage finds it in the picture. */
 @Composable
 private fun FindSheet(vm: MainViewModel, modifier: Modifier) {
     var text by remember { mutableStateOf("") }
     Column(
-        modifier.padding(16.dp).widthIn(max = 420.dp).fillMaxWidth().glass(RoundedCornerShape(24.dp), GlassFillStrong).padding(16.dp),
+        modifier.padding(16.dp).widthIn(max = 420.dp).fillMaxWidth().glass(RoundedCornerShape(24.dp), GlassFillStrong).keepTouches().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Track by name", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Text("Type what to follow, like \"red mug\", \"guitar\" or \"dog\". Mirage finds it, then tracking takes over and looks for it again if it's lost.", color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp)
+        Text("Find by name", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text("Type what to follow, like \"red mug\", \"guitar\" or \"dog\". The app finds it, follows it, and looks for it again if it's lost.", color = SubText, fontSize = 15.sp)
         androidx.compose.material3.OutlinedTextField(
             value = text, onValueChange = { text = it }, singleLine = true, label = { Text("What to track") },
             modifier = Modifier.fillMaxWidth(),
@@ -713,40 +806,43 @@ private fun FindSheet(vm: MainViewModel, modifier: Modifier) {
             keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { vm.trackByName(text) }),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ToolTile("Cancel", false, Modifier.weight(1f), onClick = { vm.showFind(false) }) { iconClose(it) }
-            ToolTile("Find", true, Modifier.weight(1f), "Find and track", onClick = { vm.trackByName(text) }) { iconTarget(it) }
+            WideButton("Cancel", Modifier.weight(1f)) { vm.showFind(false) }
+            WideButton("Find", Modifier.weight(1f), active = true) { vm.trackByName(text) }
         }
     }
 }
 
+/** Live view: QR code of the page's link, the link, who's watching, and a stop button. */
 @Composable
-private fun LiveSheet(vm: MainViewModel, modifier: Modifier, onClose: () -> Unit) {
+private fun LiveSheet(vm: MainViewModel, landscape: Boolean, modifier: Modifier, onClose: () -> Unit) {
     val live by vm.liveView.state.collectAsStateWithLifecycle()
-    val qr = remember(live.url) { live.url?.let { com.lochan.omtracker.stream.Qr.bitmap(it, 600)?.asImageBitmap() } }
-    Column(
-        modifier.padding(24.dp).glass(RoundedCornerShape(28.dp), GlassFillStrong).padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Live view", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            GlassIconButton("Close", size = 40.dp, onClick = onClose) { iconClose(it) }
+    val url = live.url
+    val qr = remember(url) { url?.let { com.lochan.omtracker.stream.Qr.bitmap(it, 600)?.asImageBitmap() } }
+    val code: @Composable () -> Unit = {
+        if (live.running && live.error == null && qr != null) Image(qr, "QR code for $url", Modifier.size(200.dp).clip(RoundedCornerShape(20.dp)))
+    }
+    val about: @Composable () -> Unit = {
+        val error = live.error
+        Text(error ?: if (!live.running || qr == null) "Starting…" else url.orEmpty(), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        if (live.running && error == null) {
+            Text(
+                if (live.viewers > 0) "${live.viewers} watching" else "Scan with a phone or laptop on the same Wi-Fi, or on this phone's hotspot",
+                color = SubText, fontSize = 15.sp, textAlign = TextAlign.Center,
+            )
         }
-        when {
-            live.error != null -> Text(live.error!!, color = Color.White)
-            !live.running || qr == null -> Text("Starting…", color = Color.White)
-            else -> {
-                androidx.compose.foundation.Image(qr, "QR code for ${live.url}", Modifier.size(240.dp).clip(RoundedCornerShape(16.dp)))
-                Text(live.url ?: "", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    if (live.viewers > 0) "${live.viewers} watching" else "Scan with a phone on the same Wi-Fi or this phone's hotspot",
-                    color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp, textAlign = TextAlign.Center,
-                )
-            }
-        }
-        ToolTile("Stop live view", false, Modifier.fillMaxWidth(), onClick = {
+        WideButton("Stop live view", Modifier.fillMaxWidth()) {
             vm.settings.update { it.copy(liveView = false) }
             onClose()
-        }) { iconClose(it) }
+        }
+    }
+    BottomSheet("Live view", modifier, onClose) {
+        if (landscape) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                code()
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) { about() }
+            }
+        } else {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) { code(); about() }
+        }
     }
 }

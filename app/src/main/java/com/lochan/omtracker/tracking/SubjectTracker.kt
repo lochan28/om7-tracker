@@ -3,7 +3,6 @@ package com.lochan.omtracker.tracking
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.os.SystemClock
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.framework.image.MPImage
@@ -50,7 +49,6 @@ class SubjectTracker(private val context: Context, private val settings: Setting
     val state: StateFlow<TargetState> = _state
     val gestures = MutableSharedFlow<GestureEvent>(extraBufferCapacity = 8)
     val debugFrame = MutableStateFlow<Bitmap?>(null)
-    val histogram = MutableStateFlow<IntArray?>(null)
     val modelStatus = MutableStateFlow("Loading models…")
     /** Whole-picture motion, used by the automatic direction check. */
     val probe = MotionProbe()
@@ -265,7 +263,6 @@ class SubjectTracker(private val context: Context, private val settings: Setting
             updateMode(tNs)
         }
         if (!workerBusy) schedule(bmp, tNs, head, thX, thY, cfg)
-        if (cfg.histogram && frameIndex % 10L == 0L) histogram.value = computeHistogram(bmp)
         if (cfg.showTrackerView && frameIndex % 5L == 0L) debugFrame.value = debugCopy(bmp)
         publish(tNs, bmp.width, bmp.height, head, thX, thY, cfg)
         logStats(tNs)
@@ -1146,22 +1143,6 @@ class SubjectTracker(private val context: Context, private val settings: Setting
             fpsFrames = 0
             fpsWindowStart = tNs
         }
-    }
-
-    private fun computeHistogram(bmp: Bitmap): IntArray {
-        val w = bmp.width
-        val h = bmp.height
-        val px = IntArray(w * h)
-        bmp.getPixels(px, 0, w, 0, 0, w, h)
-        val bins = IntArray(64)
-        var i = 0
-        while (i < px.size) {
-            val c = px[i]
-            val y = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
-            bins[(y shr 2).coerceIn(0, 63)]++
-            i += 4
-        }
-        return bins
     }
 
     private fun debugCopy(bmp: Bitmap): Bitmap {
