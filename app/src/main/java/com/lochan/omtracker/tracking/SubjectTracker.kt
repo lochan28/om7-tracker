@@ -80,6 +80,7 @@ class SubjectTracker(private val context: Context, private val settings: Setting
     // ---- worker thread
     private var detectors: Detectors? = null
     private var gestureEngine: GestureEngine? = null
+    private var picks = 0
     private val gestureGate = GestureGate()
     private var gestureCloseUp = false
     @Volatile private var gestureBusy = false // a sign is being held: look more often
@@ -809,6 +810,7 @@ class SubjectTracker(private val context: Context, private val settings: Setting
 
     private fun start(k: Kind, d: Det, j: Job) {
         resetSubject()
+        picks++
         kind = k
         val t = tm.create(obsOf(d, j))
         chosen = t.id
@@ -908,7 +910,7 @@ class SubjectTracker(private val context: Context, private val settings: Setting
                 }
             }
         }
-        if (mode == FollowMode.HOLD && tNs - lastCandNs >= max(rates.embedMs / 2, 400L) * 1_000_000L) {
+        if (mode == FollowMode.HOLD && tNs - lastCandNs >= max(rates.embedMs / 4, 250L) * 1_000_000L) {
             lastCandNs = tNs
             val last = tm.get(id)?.last?.box // where it was last seen: people often come back the way they left
             tm.tracks
@@ -1100,6 +1102,7 @@ class SubjectTracker(private val context: Context, private val settings: Setting
             follow = if (t != null && active) mode else FollowMode.HOLD,
             vx = vx,
             vy = vy,
+            pick = picks,
             id = if (t != null && active) t.id else 0,
         )
     }

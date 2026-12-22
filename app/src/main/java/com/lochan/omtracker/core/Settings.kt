@@ -19,9 +19,9 @@ enum class VideoPreset(val label: String, val uhd: Boolean, val fps: Int) {
 enum class TrackSpeed(
     val label: String, val kp: Float, val kd: Float, val maxDps: Float, val accel: Float, val jerk: Float, val ff: Float, val deadzoneScale: Float,
 ) {
-    CINEMATIC("Cinematic", 1.5f, 0.06f, 30f, 60f, 240f, 0.7f, 1.6f),
-    NORMAL("Normal", 2.4f, 0.16f, 60f, 260f, 2000f, 0.85f, 1.0f),
-    SPORT("Sport", 3.4f, 0.20f, 90f, 360f, 3000f, 0.9f, 0.8f),
+    CINEMATIC("Slow", 1.5f, 0.06f, 30f, 60f, 240f, 0.7f, 1.6f),
+    NORMAL("Medium", 2.4f, 0.16f, 60f, 260f, 2000f, 0.85f, 1.0f),
+    SPORT("Fast", 3.4f, 0.20f, 90f, 360f, 3000f, 0.9f, 0.8f),
 }
 
 enum class SubjectType(val label: String) {
@@ -54,6 +54,8 @@ data class AppSettings(
     val hevc: Boolean = true,
     val liveView: Boolean = false,
     val liveViewHd: Boolean = false,
+    /** Keep the subject where it was when tracking started (DJI's "Original"); off = the framing point below. */
+    val keepFraming: Boolean = true,
     val framingX: Float = 0.5f,
     val framingY: Float = 0.42f,
     /** Where the eyes sit when a face is followed (selfies): about a third of the way down. */
@@ -116,7 +118,7 @@ class SettingsStore(context: Context) {
         put("grid", s.grid); put("histogram", s.histogram); put("showDetections", s.showDetections)
         put("showTrackerView", s.showTrackerView)
         put("trackSpeed", s.trackSpeed.name); put("subject", s.subject.name); put("deadzoneDeg", s.deadzoneDeg.toDouble())
-        put("trackTilt", s.trackTilt); put("stickFraming", s.stickFraming); put("nightPhoto", s.nightPhoto); put("yolo", s.yolo); put("hevc", s.hevc); put("liveView", s.liveView); put("liveViewHd", s.liveViewHd); put("framingX", s.framingX.toDouble()); put("framingY", s.framingY.toDouble())
+        put("trackTilt", s.trackTilt); put("stickFraming", s.stickFraming); put("nightPhoto", s.nightPhoto); put("yolo", s.yolo); put("hevc", s.hevc); put("liveView", s.liveView); put("liveViewHd", s.liveViewHd); put("keepFraming", s.keepFraming); put("framingX", s.framingX.toDouble()); put("framingY", s.framingY.toDouble())
         put("faceFramingY", s.faceFramingY.toDouble())
         put("latencyFactor", s.latencyFactor.toDouble())
         put("handSigns", s.gestures); put("gestureRecord", s.gestureRecord)
@@ -160,6 +162,7 @@ class SettingsStore(context: Context) {
             hevc = j.optBoolean("hevc", d.hevc),
             liveView = j.optBoolean("liveView", d.liveView),
             liveViewHd = j.optBoolean("liveViewHd", d.liveViewHd),
+            keepFraming = j.optBoolean("keepFraming", d.keepFraming),
             framingX = f("framingX", d.framingX),
             framingY = f("framingY", d.framingY),
             faceFramingY = f("faceFramingY", d.faceFramingY),

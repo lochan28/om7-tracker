@@ -518,10 +518,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         toast("Tracking this subject")
     }
 
-    /** While a face is followed, this sets where the eyes go (selfie framing); otherwise the body's spot. */
-    fun setFraming(x: Float, y: Float) = settings.update {
-        if (tracker.state.value.label == "face") it.copy(framingX = x.coerceIn(0.1f, 0.9f), faceFramingY = y.coerceIn(0.1f, 0.9f))
-        else it.copy(framingX = x.coerceIn(0.1f, 0.9f), framingY = y.coerceIn(0.1f, 0.9f))
+    /** While tracking: where this subject sits, until another is picked. Otherwise: the normal ("Centred") spot. */
+    fun setFraming(x: Float, y: Float) {
+        if (tracker.enabled && tracker.state.value.status != TrackStatus.SEARCHING) trackingCtl.framing.set(x, y)
+        else settings.update { it.copy(framingX = x.coerceIn(0.1f, 0.9f), framingY = y.coerceIn(0.1f, 0.9f)) }
     }
 
     /** While tracking: hold the gimbal still for a moment (sharper), then shoot with focus on the subject. */
@@ -576,6 +576,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * updates about once a second, so it moves, re-checks, and corrects up to three times.
      */
     fun recenter() {
+        // While tracking, centring the gimbal would only fight it: centre the subject instead.
+        if (tracker.enabled && tracker.state.value.status != TrackStatus.SEARCHING) {
+            trackingCtl.framing.centre()
+            toast("Back to the normal framing")
+            return
+        }
         if (!link.isReady) { toast("Connect the gimbal first"); return }
         if (recenterJob?.isActive == true) return
         recenterJob = viewModelScope.launch { toast(recenterBySpeed()) }
@@ -738,7 +744,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     reframeJob?.cancel()
                     setFraming(t.aimX, t.aimY)
-                    trackingCtl.nudge.reset()
                     trackingCtl.hold = false
                     showSign("New framing set")
                 }

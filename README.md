@@ -50,8 +50,8 @@ If anything misbehaves: Gimbal Lab → **Export & share log**, and send the file
 | Gimbal buttons (record, trigger, switch, zoom slider) | Yes | After **Set up buttons** in Gimbal Lab |
 | Gesture control | Yes | Hold for a second: palm = start/stop tracking, V = start/stop recording or take a photo, both hands as an L = move to a new spot in the frame, again to keep it. **More → Signs** turns it off |
 | Album | Yes | Bottom-left button: everything shot with the app, also after a restart |
-| Framing position | Yes | **Frame** button, drag the crosshair |
-| Tracking speed / deadzone | Yes | Slow / Normal / Fast, deadzone slider |
+| Framing position | Yes | Keeps you where you were when tracking started, or centred (Settings → Composition). **Frame** button, stick or double L to change it, **Centre** to restore |
+| Tracking speed / deadzone | Yes | Slow / Medium / Fast, deadzone slider |
 | 4K 30 / 1080p 30 / 1080p 60 video | Yes | Phone EIS is turned off (the gimbal stabilises) |
 | Photo, countdown | Yes | |
 | Timelapse, Hyperlapse | Yes | Own encoder, up to 4K |

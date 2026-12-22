@@ -339,7 +339,8 @@ private fun PreviewOverlay(vm: MainViewModel, ui: MainViewModel.UiState, target:
                 drawCircle(color, 5.dp.toPx(), mapper.toView(target.aimX, target.aimY))
             }
             if (ui.tracking || adjust) {
-                val f = mapper.toView(settings.framingX + vm.trackingCtl.nudge.offX, (if (target.label == "face") settings.faceFramingY else settings.framingY) + vm.trackingCtl.nudge.offY)
+                val f = (if (ui.tracking) vm.trackingCtl.framing.now(settings.framingX, if (target.label == "face") settings.faceFramingY else settings.framingY)
+                else floatArrayOf(settings.framingX, settings.framingY)).let { mapper.toView(it[0], it[1]) }
                 val s = if (adjust) 22.dp.toPx() else 10.dp.toPx()
                 val c = Accent.copy(alpha = if (adjust) 1f else 0.7f)
                 drawLine(c, Offset(f.x - s, f.y), Offset(f.x + s, f.y), 2.dp.toPx())

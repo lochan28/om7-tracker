@@ -167,3 +167,29 @@ class RunawayCheck(
         return v
     }
 }
+
+/**
+ * How far the subject may stray before the gimbal reacts. Standing about: the full slack, so small moves don't stir
+ * the picture. On the move: much less, so it's held in its place instead of dragging behind by the slack.
+ * Only steady movement one way counts: for quick back and forth, less slack makes the gimbal chase and arrive late.
+ */
+class FollowSlack(private val movingShare: Float = 0.25f, private val tauS: Float = 0.6f) {
+    private var drift = 0f // the speed, averaged: back and forth cancels out
+
+    fun reset() { drift = 0f }
+
+    /** [slack]: the full slack in degrees; [speed]: the subject's own speed (deg/s) and [scale]: zoom, 1 = not zoomed in. */
+    fun step(slack: Float, speed: Float, scale: Float, dt: Float): Float {
+        drift += (speed - drift) * (dt / tauS).coerceAtMost(1f)
+        val moving = ((abs(drift) / scale - SLOW) / (FAST - SLOW)).coerceIn(0f, 1f)
+        return slack * scale * (1f - (1f - movingShare) * moving)
+    }
+
+    companion object {
+        const val SLOW = 3f
+        const val FAST = 12f
+
+        /** Zoomed in, the same angle is a bigger part of the picture. 1 at the main lens's normal view or wider. */
+        fun zoomScale(tanHalfLong: Float): Float = (tanHalfLong / 0.73f).coerceIn(0.1f, 1f)
+    }
+}

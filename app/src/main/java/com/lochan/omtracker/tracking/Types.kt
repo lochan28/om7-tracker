@@ -83,6 +83,8 @@ data class TargetState(
     /** The subject's own angular speed (deg/s, camera-view terms: + = right / up), for feedforward. */
     val vx: Float = 0f,
     val vy: Float = 0f,
+    /** Goes up each time a subject is chosen (by hand, by sign or by searching), not when it's found again. */
+    val pick: Int = 0,
     /** Track ID of the chosen subject (0 = none). */
     val id: Int = 0,
 )

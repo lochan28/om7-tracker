@@ -26,7 +26,9 @@ class TrackingController(
     private val tanHalfLong: () -> Float,
     private val stick: () -> Pair<Float, Float> = { 0f to 0f },
 ) : GimbalController.SpeedSource {
-    val nudge = FramingNudge()
+    val framing = Framing()
+    private val slackYaw = FollowSlack()
+    private val slackPitch = FollowSlack()
     override val name = "tracking"
     override val priority = 10
 
@@ -72,7 +74,8 @@ class TrackingController(
             pause.cancel()
             offCentreTurn = 0f
             lastGuardNs = 0L
-            nudge.reset()
+            slackYaw.reset()
+            slackPitch.reset()
             return easeToStop(dt, prof)
         }
 
@@ -89,9 +92,8 @@ class TrackingController(
         if (pause.active) return holdForCheck(t, thX, thY)
         val face = t.label == "face"
         val selfie = tracker.selfieCamera && face
-        if (cfg.stickFraming) stick().let { nudge.update(it.first, it.second, dt) } else nudge.reset()
-        val fy = (if (face) cfg.faceFramingY else cfg.framingY) + nudge.offY
-        val fx = cfg.framingX + nudge.offX
+        val (fx, fy) = framing.spot(t.pick, cfg.keepFraming, t.aimX, t.aimY, cfg.framingX, if (face) cfg.faceFramingY else cfg.framingY)
+        if (cfg.stickFraming) stick().let { framing.nudge.update(it.first, it.second, dt) }
         val angX = atanDeg((2f * t.aimX - 1f) * thX) - atanDeg((2f * fx - 1f) * thX)
         val angY = atanDeg((2f * t.aimY - 1f) * thY) - atanDeg((2f * fy - 1f) * thY)
         // What the camera has actually turned since the frame (commands take ~0.1 s to show), and where the
@@ -99,17 +101,19 @@ class TrackingController(
         val lag = GimbalController.HEAD_LAG_NS
         val turned = gimbal.rotationBetween(t.frameNanos - lag, nowNs - lag)
         val ahead = (nowNs - t.frameNanos) / 1e9f + 0.15f * cfg.latencyFactor
-        val vx = deadband(t.vx, 1.5f)
-        val vy = if (cfg.trackTilt) deadband(t.vy, 1.5f) else 0f
+        // Zoomed in, everything counts for more: the same angle is a bigger part of the picture.
+        val zoom = FollowSlack.zoomScale(maxOf(thX, thY))
+        val vx = deadband(t.vx, 1.5f * zoom)
+        val vy = if (cfg.trackTilt) deadband(t.vy, 1.5f * zoom) else 0f
         var eYaw = angX - turned[0] + vx * ahead
         var ePitch = if (cfg.trackTilt) -angY - turned[1] + vy * ahead else 0f
-        val dz = cfg.deadzoneDeg * prof.deadzoneScale * (if (selfie) 1.5f else 1f)
-        eYaw = softDeadzone(eYaw, dz)
-        ePitch = softDeadzone(ePitch, dz * 1.3f)
+        val full = cfg.deadzoneDeg * prof.deadzoneScale * (if (selfie) 1.5f else 1f)
+        eYaw = softDeadzone(eYaw, slackYaw.step(full, vx, zoom, dt))
+        ePitch = softDeadzone(ePitch, slackPitch.step(full * 1.3f, vy, zoom, dt))
 
         if (t.frameNanos != lastFrameNs) {
             if (t.follow == FollowMode.FOLLOW) {
-                if (guard(t, thX, thY)) {
+                if (guard(t, thX, thY, fx)) {
                     lastFrameNs = t.frameNanos
                     shapeYaw.reset()
                     shapePitch.reset()
@@ -134,7 +138,7 @@ class TrackingController(
             lastFrameNs = t.frameNanos
         }
 
-        // Selfies: calmer (Cinematic speed) unless Sport is chosen.
+        // Selfies: calmer (the Slow speed) unless Fast is chosen.
         val cap = minOf(prof.maxDps, cfg.maxSpeedDps, if (selfie && prof != TrackSpeed.SPORT) 30f else Float.MAX_VALUE)
         val wantYaw = (prof.ff * vx + prof.kp * eYaw + prof.kd * dYaw).coerceIn(-cap, cap)
         val wantPitch = (prof.ff * vy + prof.kp * ePitch + prof.kd * dPitch).coerceIn(-cap, cap)
@@ -166,7 +170,7 @@ class TrackingController(
      * (see RunawayCheck); a confirmed runaway stops tracking so the app can re-run the direction check.
      * Returns true if it stopped or started a check.
      */
-    private fun guard(t: TargetState, thX: Float, thY: Float): Boolean {
+    private fun guard(t: TargetState, thX: Float, thY: Float, fx: Float): Boolean {
         val f = t.frameNanos
         // A box cut off by the frame grows or shrinks as we turn (more of the body comes into view), which looks
         // exactly like drift. Don't judge an axis while the box touches that axis's frame edges.
@@ -198,9 +202,9 @@ class TrackingController(
             pause.start(f)
             return true
         }
-        // Second net: lots of panning while the subject never gets near the centre means something is off
+        // Second net: lots of panning while the subject never gets near its spot means something is off
         // (a reversed axis whose subject is stuck at the frame edge, or a latch onto something that can't be centred).
-        val ax = atanDeg((2f * t.aimX - 1f) * thX)
+        val ax = atanDeg((2f * t.aimX - 1f) * thX) - atanDeg((2f * fx - 1f) * thX)
         if (lastGuardNs != 0L) {
             val step = gimbal.rotationSince(lastGuardNs)[0] - gimbal.rotationSince(f)[0]
             offCentreTurn = if (abs(ax) < 15f) 0f else offCentreTurn + step
