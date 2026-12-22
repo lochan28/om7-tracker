@@ -15,6 +15,7 @@ components below, each under its own license. The full Apache-2.0 text is in
 | OpenCV 4.10 | Apache-2.0 |
 | NanoTrack (SiamTrackers by HonglinChu) | Apache-2.0 |
 | Cactus engine (used for Mirage) | Apache-2.0 |
+| Barlow font | SIL Open Font License 1.1 (`licenses/Barlow-OFL.txt`) |
 
 ## Models downloaded at build time (not stored in this repo)
 

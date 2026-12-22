@@ -111,7 +111,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val mode: CaptureMode = CaptureMode.VIDEO,
         val lensFacing: Int = CameraSelector.LENS_FACING_BACK,
         val lensKey: String? = null,
-        val showSettings: Boolean = false,
+        /** The Settings page that's open, or null. */
+        val settingsPage: SettingsPage? = null,
         val showPro: Boolean = false,
         val showJoystick: Boolean = false,
         val showFind: Boolean = false,
@@ -181,7 +182,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { meterOnSubject() }
         engine.onLensWanted = { key, _ -> _ui.update { it.copy(lensKey = key) } }
         mirageRecovery()
-        viewModelScope.launch { settings.flow.collect { com.lochan.omtracker.tracking.Detectors.preferYolo = it.yolo } }
         viewModelScope.launch {
             settings.flow.collect { s ->
                 if (s.liveView && !liveView.state.value.running) liveView.start(maxKbps = if (s.liveViewHd) 6000 else 3000, width = if (s.liveViewHd) 1080 else 720, height = if (s.liveViewHd) 1920 else 1280)
@@ -281,17 +281,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update {
             it.copy(lensKey = null, lensFacing = if (it.lensFacing == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK)
         }
-    }
-
-    /** Next lens on the camera in use (several lenses only if the phone offers them to apps). */
-    fun cycleLens() {
-        if (engine.state.value.recording) { toast("Stop recording first"); return }
-        val same = engine.lenses().filter { it.facing == _ui.value.lensFacing }
-        if (same.size < 2) { toast("This phone gives apps only one lens per side"); return }
-        val i = same.indexOfFirst { it.key == _ui.value.lensKey }.let { if (it < 0) 0 else it }
-        val next = same[(i + 1) % same.size]
-        toast(next.label)
-        _ui.update { it.copy(lensKey = next.key) }
     }
 
     fun onShutter() = pressShutter(settings.value.countdownS)
@@ -765,12 +754,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             delay(2_500)
             _ui.update { it.copy(sign = null) }
         }
-    }
-
-    fun toggleGestures() {
-        val on = !settings.value.gestures
-        settings.update { it.copy(gestures = on) }
-        toast(if (on) "Hand signs on: palm = track, V = record, double L = framing" else "Hand signs off")
     }
 
     /** Hardware keys (incl. a gimbal acting as a Bluetooth keyboard). Returns true if consumed. */
@@ -1287,7 +1270,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- UI bits
 
-    fun showSettings(show: Boolean) = _ui.update { it.copy(showSettings = show) }
+    fun openSettings(page: SettingsPage?) = _ui.update { it.copy(settingsPage = page) }
     fun togglePro() = _ui.update { it.copy(showPro = !it.showPro) }
     fun applyManual(m: ManualControls) = engine.applyManual(m)
     fun updateSettings(block: (AppSettings) -> AppSettings) {
@@ -1303,7 +1286,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         settings.update(block)
         val after = settings.value
         if (before.analysisRotationOffset != after.analysisRotationOffset) engine.updateUprightRotation()
-        if (before.colorEffect != after.colorEffect) engine.applyManual(engine.state.value.manual)
     }
 
     fun toast(msg: String) = _ui.update { it.copy(message = msg) }

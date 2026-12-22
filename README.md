@@ -27,10 +27,10 @@ A camera app for the **DJI Osmo Mobile 7** on a **Nothing Phone (3a)**: 4K recor
 
 1. **Close DJI Mimo** (swipe it away). Only one app can control the gimbal at a time.
 2. Open OM Tracker and allow camera, microphone and Bluetooth.
-3. Tap the **Build (spanner) icon → Gimbal Lab**.
+3. Tap the **gimbal label** (top left), then **Gimbal Lab**.
    1. **Connect:** tap Scan, then Connect on the device marked "likely the gimbal". The app reconnects automatically after that.
    2. **Test moves:** point the camera at something with detail and tap **Auto direction check**. The gimbal moves a little right, left, up and down while the camera watches, and the app sets the directions itself (when the camera turns right, the scene slides left). The first time you tap Track it runs this check automatically. The manual `10°/s ▶` buttons are still there if you want to see it for yourself.
-   3. **Gimbal buttons:** on an **Osmo Mobile 7** they work straight away (its layout is built in). Record button = photo / start-stop recording, trigger once = tracking on/off, switch once = front/back camera, switch three times = photo/video, zoom slider like in DJI Mimo (a quick push = next zoom stop, e.g. 1× ↔ 2×; hold = smooth zoom that speeds up the longer you hold; the OM 7 reports holds and quick pushes itself, and a light and a full push look the same). Double/triple trigger presses and holds (recentre, turn around, lock), a double switch press (portrait/landscape), and the M button are handled by the gimbal itself. While tracking, the joystick also slides where the subject sits in the frame (stick right = subject drifts left, up = down; Settings → Joystick framing). The Lens button cycles the lenses the phone offers to apps. Other gimbals: tap **Set up buttons** and do what the card says (about a minute) so the app learns what each control sends.
+   3. **Gimbal buttons:** on an **Osmo Mobile 7** they work straight away (its layout is built in). Record button = photo / start-stop recording, trigger once = tracking on/off, switch once = front/back camera, switch three times = photo/video, zoom slider like in DJI Mimo (a quick push = next zoom stop, e.g. 1× ↔ 2×; hold = smooth zoom that speeds up the longer you hold; the OM 7 reports holds and quick pushes itself, and a light and a full push look the same). Double/triple trigger presses and holds (recentre, turn around, lock), a double switch press (portrait/landscape), and the M button are handled by the gimbal itself. While tracking, the joystick also slides where the subject sits in the frame (stick right = subject drifts left, up = down; Settings → Fine-tuning turns this off). Other gimbals: tap **Set up buttons** and do what the card says (about a minute) so the app learns what each control sends.
    4. **STOP** (top right) halts all motion at any time. The gimbal's own power button always works too.
 4. Back on the camera screen: tap **Track** (or hold a finger on a subject for half a second until the phone buzzes, then let go, or slide to draw a box), then record.
 
@@ -48,22 +48,23 @@ If anything misbehaves: Gimbal Lab → **Export & share log**, and send the file
 | --- | --- | --- |
 | ActiveTrack (person, face, pet, any object) | Yes | MediaPipe detector + OpenCV NanoTrack; hold a finger on any subject |
 | Gimbal buttons (record, trigger, switch, zoom slider) | Yes | After **Set up buttons** in Gimbal Lab |
-| Gesture control | Yes | Hold for a second: palm = start/stop tracking, V = start/stop recording or take a photo, both hands as an L = move to a new spot in the frame, again to keep it. **More → Signs** turns it off |
+| Gesture control | Yes | Hold for a second: palm = start/stop tracking, V = start/stop recording or take a photo, both hands as an L = move to a new spot in the frame, again to keep it. **Tools → Hand signs** turns it off |
 | Album | Yes | Bottom-left button: everything shot with the app, also after a restart |
-| Framing position | Yes | Keeps you where you were when tracking started, or centred (Settings → Composition). **Frame** button, stick or double L to change it, **Centre** to restore |
-| Tracking speed / deadzone | Yes | Slow / Medium / Fast, deadzone slider |
+| Framing position | Yes | Keeps you where you were when tracking started, or centred (Settings → Keep the subject). **Move** button, stick or double L to change it, **Centre** to restore |
+| Tracking speed / deadzone | Yes | Slow / Medium / Fast; the slack is under Fine-tuning |
 | 4K 30 / 1080p 30 / 1080p 60 video | Yes | Phone EIS is turned off (the gimbal stabilises) |
 | Photo, countdown | Yes | |
 | Timelapse, Hyperlapse | Yes | Own encoder, up to 4K |
 | Motionlapse | Yes | Pans slowly across a set angle and time |
 | Panorama | Partly | Gimbal shoots the sequence; stitch in Google Photos, Snapseed or Hugin |
 | DynamicZoom (dolly zoom) | Yes | Keeps the subject's size while you walk; 1×–1.95× |
-| Pro mode (ISO, shutter, WB, focus, EV) | Yes | **Pro** button |
+| Pro mode (ISO, shutter, WB, focus, EV) | Yes | **Tools → Pro** |
 | Zoom presets and zoom slider | Yes | Slider after setting up the buttons |
-| On-screen joystick | Yes | **Stick** button |
+| On-screen joystick | Yes | **Tools → Joystick** |
 | Recentre | Yes | After the direction check; double-pressing the trigger also works (gimbal firmware) |
 | Portrait / landscape | Yes | Gimbal's switch button rotates the phone; the app follows |
-| Teleprompter, grid, histogram | Yes | Settings |
+| Grid, timer | Yes | **Tools** |
+| Teleprompter | No | Taken out in 0.14.0 |
 | Story templates, LightCut editing, DJI cloud, Apple Watch | No | DJI services |
 
 ## How it works

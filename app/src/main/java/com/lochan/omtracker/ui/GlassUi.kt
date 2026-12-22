@@ -12,17 +12,19 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -42,6 +44,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -54,15 +57,17 @@ import androidx.compose.ui.unit.sp
 
 // ---------------------------------------------------------------- glass look
 
-val GlassFill = Color(0x99121619)
-val GlassFillStrong = Color(0xCC121619)
-val GlassStroke = Color(0x24FFFFFF)
-val GlassChip = Color(0x29FFFFFF)
+/** Behind controls that sit on the picture: dark enough to read over a bright sky. */
+val GlassFill = Color(0xBD1E2228)
+val GlassFillStrong = Color(0xEB101317)
 val RecRed = Color(0xFFFF3B30)
 val Ok = Color(0xFF34D399)
 
 fun Modifier.glass(shape: Shape = RoundedCornerShape(28.dp), fill: Color = GlassFill): Modifier =
-    this.clip(shape).background(fill, shape).border(1.dp, GlassStroke, shape)
+    this.clip(shape).background(fill, shape)
+
+/** Panels over the picture keep their touches, so a finger between two buttons can't pick a subject behind them. */
+fun Modifier.keepTouches(): Modifier = this.pointerInput(Unit) { detectTapGestures { } }
 
 // ---------------------------------------------------------------- feel: light ticks for taps, firmer for record
 
@@ -100,9 +105,9 @@ fun Modifier.pressable(label: String?, role: Role = Role.Button, selected: Boole
 @Composable
 fun GlassIconButton(label: String, active: Boolean = false, size: Dp = 48.dp, onClick: () -> Unit, icon: DrawScope.(Color) -> Unit) {
     val bg by animateColorAsState(if (active) Accent else GlassFill, label = "bg")
-    val fg = if (active) Color(0xFF0B1220) else Color.White
+    val fg = if (active) Ink else Color.White
     Box(
-        Modifier.size(size).pressable(label, onClick = onClick).clip(CircleShape).background(bg, CircleShape).border(1.dp, GlassStroke, CircleShape),
+        Modifier.size(size).pressable(label, onClick = onClick).clip(CircleShape).background(bg, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.size(22.dp)) { icon(fg) }
@@ -118,41 +123,101 @@ fun GlassIconButton(label: String, active: Boolean = false, size: Dp = 48.dp, on
 fun topSafe(): androidx.compose.ui.unit.Dp =
     with(androidx.compose.ui.platform.LocalDensity.current) { WindowInsets.statusBarsIgnoringVisibility.getTop(this).toDp() }
 
-/** Chip in the status bar: a coloured dot, short text, optional tap. */
+/** Rounded label on the picture: an optional coloured dot, short text, optional tap (then it's tall enough for a thumb). */
 @Composable
-fun StatusChip(text: String, dot: Color? = null, fill: Color = GlassFill, textColor: Color = Color.White, onClick: (() -> Unit)? = null, desc: String? = null) {
-    val m = Modifier.height(36.dp).glass(RoundedCornerShape(18.dp), fill)
+fun StatusChip(text: String, modifier: Modifier = Modifier, dot: Color? = null, fill: Color = GlassFill, textColor: Color = Color.White, onClick: (() -> Unit)? = null, desc: String? = null) {
+    val h = if (onClick != null) 44.dp else 36.dp
+    val m = modifier.height(h)
+    val shape = RoundedCornerShape(h / 2)
     Row(
-        (if (onClick != null) m.pressable(desc ?: text, onClick = onClick) else m).padding(horizontal = 10.dp),
+        (if (onClick != null) m.pressable(desc ?: text, onClick = onClick) else m).glass(shape, fill).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (dot != null) Box(Modifier.size(8.dp).background(dot, CircleShape))
-        Text(text, color = textColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text, color = textColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/** A labelled tool tile (Track, Pro, Frame…): icon over a short word, accent when on. */
+/** Round button with its name underneath: Track and Tools, either side of the shutter. */
 @Composable
-fun ToolTile(text: String, active: Boolean, modifier: Modifier = Modifier, desc: String = text, onClick: () -> Unit, icon: DrawScope.(Color) -> Unit) {
-    val bg by animateColorAsState(if (active) Accent else GlassChip, label = "tile")
-    val fg = if (active) Color(0xFF0B1220) else Color.White
-    Row(
-        modifier.height(48.dp).pressable(desc, selected = active, role = Role.Switch) { onClick() }.clip(RoundedCornerShape(16.dp)).background(bg),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
+fun NamedButton(text: String, active: Boolean, desc: String = text, onClick: () -> Unit, icon: DrawScope.(Color) -> Unit) {
+    val bg by animateColorAsState(if (active) Accent else GlassFill, label = "named")
+    val fg = if (active) Ink else Color.White
+    Column(
+        Modifier.width(56.dp).pressable(desc, selected = active, role = Role.Switch, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Canvas(Modifier.size(18.dp)) { icon(fg) }
-        if (text.isNotEmpty()) {
-            Spacer(Modifier.width(6.dp))
-            Text(text, color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Box(Modifier.size(52.dp).background(bg, CircleShape), contentAlignment = Alignment.Center) { Canvas(Modifier.size(24.dp)) { icon(fg) } }
+        Text(text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/** A tile in the Tools sheet: icon, name, and what it's set to. */
+@Composable
+fun ToolTile(text: String, sub: String, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit, icon: DrawScope.(Color) -> Unit) {
+    val bg by animateColorAsState(if (active) Accent else TileFill, label = "tile")
+    val fg = if (active) Ink else Color.White
+    Column(
+        modifier.height(100.dp).pressable("$text, $sub", onClick = onClick).clip(RoundedCornerShape(18.dp)).background(bg),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+    ) {
+        Canvas(Modifier.size(26.dp)) { icon(fg) }
+        Text(text, color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(sub, color = if (active) Ink else SubText, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Wide button inside sheets. */
+@Composable
+fun WideButton(text: String, modifier: Modifier = Modifier, active: Boolean = false, onClick: () -> Unit) {
+    Box(
+        modifier.height(50.dp).pressable(text, onClick = onClick).clip(RoundedCornerShape(25.dp)).background(if (active) Accent else TileFill).padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = if (active) Ink else Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/** Panel that sits on the bottom edge, with a title and a close button. */
+@Composable
+fun BottomSheet(title: String, modifier: Modifier = Modifier, onClose: () -> Unit, content: @Composable () -> Unit) {
+    Column(
+        modifier.widthIn(max = 640.dp).fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(SheetFill).keepTouches()
+            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            GlassIconButton("Close", size = 44.dp, onClick = onClose) { iconClose(it) }
+        }
+        content()
+    }
+}
+
+/** One choice out of a few, side by side; the chosen one is a white pill. Longer words get more room. */
+@Composable
+fun <T> Seg(options: List<T>, selected: T, label: (T) -> String, modifier: Modifier = Modifier, fill: Color = TileFill, onPick: (T) -> Unit) {
+    Row(modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp), fill).padding(3.dp)) {
+        options.forEach { o ->
+            val on = o == selected
+            val bg by animateColorAsState(if (on) Color.White else Color.Transparent, label = "seg")
+            Box(
+                Modifier.weight(label(o).length.coerceAtLeast(4).toFloat()).height(40.dp).pressable(label(o), selected = on, role = Role.RadioButton, haptic = Feel::tick) { onPick(o) }
+                    .clip(RoundedCornerShape(20.dp)).background(bg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(label(o), color = if (on) Color(0xFF111111) else Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            }
         }
     }
 }
 
 /** The shutter: white ring; red dot for video that turns into a rounded square while recording, white for photo. */
 @Composable
-fun GlassShutter(photo: Boolean, recording: Boolean, busy: Boolean, size: Dp = 80.dp, onClick: () -> Unit) {
+fun GlassShutter(photo: Boolean, recording: Boolean, busy: Boolean, size: Dp = 76.dp, onClick: () -> Unit) {
     val stop = recording || busy
     val inner by animateDpAsState(if (stop) size * 0.36f else size - 18.dp, spring(dampingRatio = 0.6f, stiffness = 500f), label = "inner")
     val corner by animateDpAsState(if (stop) 8.dp else size / 2, label = "corner")
@@ -169,25 +234,24 @@ fun GlassShutter(photo: Boolean, recording: Boolean, busy: Boolean, size: Dp = 8
     }
 }
 
-/** Segmented glass bar of choices; the selected one is a white pill. */
+/** The zoom stops: the one in use is a white disc. */
 @Composable
-fun Segmented(items: List<String>, selected: Int, vertical: Boolean, descs: List<String> = items, onPick: (Int) -> Unit) {
+fun ZoomBar(items: List<String>, selected: Int, vertical: Boolean, descs: List<String> = items, onPick: (Int) -> Unit) {
     val content: @Composable () -> Unit = {
         items.forEachIndexed { i, t ->
             val on = i == selected
             val bg by animateColorAsState(if (on) Color.White else Color.Transparent, label = "seg")
             Box(
-                Modifier.size(width = if (on) 54.dp else 46.dp, height = 40.dp).pressable(descs[i], selected = on, role = Role.RadioButton, haptic = Feel::tick) { onPick(i) }
-                    .clip(RoundedCornerShape(20.dp)).background(bg),
+                Modifier.size(44.dp).pressable(descs[i], selected = on, role = Role.RadioButton, haptic = Feel::tick) { onPick(i) }
+                    .clip(CircleShape).background(bg),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(t, color = if (on) Color(0xFF111111) else Color.White, fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold)
+                Text(t, color = if (on) Color(0xFF111111) else Color.White, fontSize = 15.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1)
             }
         }
     }
-    val m = Modifier.glass(RoundedCornerShape(24.dp)).padding(4.dp)
-    if (vertical) Column(m, verticalArrangement = Arrangement.spacedBy(2.dp)) { content() }
-    else Row(m, horizontalArrangement = Arrangement.spacedBy(2.dp)) { content() }
+    val m = Modifier.glass(RoundedCornerShape(24.dp)).padding(2.dp)
+    if (vertical) Column(m) { content() } else Row(m) { content() }
 }
 
 // ---------------------------------------------------------------- icons (drawn, so they scale and tint cleanly)
@@ -218,9 +282,54 @@ fun DrawScope.iconFrame(c: Color) {
     drawCircle(c, s * 1.2f, Offset(w / 2, h / 2))
 }
 
-fun DrawScope.iconMore(c: Color) {
-    val r = size.minDimension * 0.09f
-    listOf(0.2f, 0.5f, 0.8f).forEach { drawCircle(c, r, Offset(size.width * it, size.height / 2)) }
+fun DrawScope.iconTools(c: Color) {
+    val w = size.width; val g = w * 0.36f; val s = sw()
+    listOf(0.1f to 0.1f, 0.54f to 0.1f, 0.1f to 0.54f, 0.54f to 0.54f).forEach { (x, y) ->
+        drawRoundRect(c, Offset(w * x, w * y), Size(g, g), androidx.compose.ui.geometry.CornerRadius(w * 0.09f), style = Stroke(s))
+    }
+}
+
+fun DrawScope.iconSearch(c: Color) {
+    val w = size.width; val s = sw()
+    drawCircle(c, w * 0.29f, Offset(w * 0.42f, w * 0.42f), style = Stroke(s))
+    drawLine(c, Offset(w * 0.64f, w * 0.64f), Offset(w * 0.9f, w * 0.9f), s, StrokeCap.Round)
+}
+
+/** Waves going out both ways from a dot. */
+fun DrawScope.iconLive(c: Color) {
+    val w = size.width; val s = sw()
+    drawCircle(c, w * 0.09f)
+    listOf(0.26f, 0.45f).forEach { r ->
+        val o = Offset(w * (0.5f - r), w * (0.5f - r)); val z = Size(w * r * 2, w * r * 2)
+        drawArc(c, -45f, 90f, false, o, z, style = Stroke(s, cap = StrokeCap.Round))
+        drawArc(c, 135f, 90f, false, o, z, style = Stroke(s, cap = StrokeCap.Round))
+    }
+}
+
+fun DrawScope.iconTimer(c: Color) {
+    val w = size.width; val s = sw(); val m = Offset(w * 0.5f, w * 0.57f)
+    drawCircle(c, w * 0.34f, m, style = Stroke(s))
+    drawLine(c, m, Offset(w * 0.5f, w * 0.38f), s, StrokeCap.Round)
+    drawLine(c, m, Offset(w * 0.62f, w * 0.64f), s, StrokeCap.Round)
+    drawLine(c, Offset(w * 0.4f, w * 0.08f), Offset(w * 0.6f, w * 0.08f), s, StrokeCap.Round)
+}
+
+fun DrawScope.iconGrid(c: Color) {
+    val w = size.width; val s = sw() * 0.8f; val a = w * 0.12f; val b = w * 0.88f
+    drawRoundRect(c, Offset(a, a), Size(b - a, b - a), androidx.compose.ui.geometry.CornerRadius(w * 0.08f), style = Stroke(s))
+    listOf(1, 2).forEach { i ->
+        val p = a + (b - a) * i / 3
+        drawLine(c, Offset(p, a), Offset(p, b), s)
+        drawLine(c, Offset(a, p), Offset(b, p), s)
+    }
+}
+
+/** Chevron: points left for "back", right for "opens a page". */
+fun DrawScope.iconChevron(c: Color, right: Boolean) {
+    val w = size.width; val s = sw()
+    val tip = if (right) 0.66f else 0.34f; val end = 1f - tip
+    drawLine(c, Offset(w * end, w * 0.2f), Offset(w * tip, w * 0.5f), s, StrokeCap.Round)
+    drawLine(c, Offset(w * tip, w * 0.5f), Offset(w * end, w * 0.8f), s, StrokeCap.Round)
 }
 
 fun DrawScope.iconFlip(c: Color) {
@@ -249,12 +358,6 @@ fun DrawScope.iconStick(c: Color) {
     drawCircle(c, size.minDimension * 0.18f, Offset(w * 0.6f, h * 0.42f))
 }
 
-fun DrawScope.iconLens(c: Color) {
-    val s = sw()
-    drawCircle(c, size.minDimension * 0.42f, style = Stroke(s))
-    drawCircle(c, size.minDimension * 0.22f, style = Stroke(s))
-}
-
 fun DrawScope.iconGear(c: Color) {
     val s = sw(); val cx = size.width / 2; val cy = size.height / 2; val r = size.minDimension * 0.28f
     drawCircle(c, r, style = Stroke(s))
@@ -267,23 +370,11 @@ fun DrawScope.iconGear(c: Color) {
     }
 }
 
-fun DrawScope.iconWrench(c: Color) {
-    val w = size.width; val h = size.height; val s = sw() * 1.2f
-    drawLine(c, Offset(w * 0.2f, h * 0.8f), Offset(w * 0.6f, h * 0.4f), s * 1.3f, StrokeCap.Round)
-    drawArc(c, 135f, 270f, false, Offset(w * 0.5f, h * 0.1f), Size(w * 0.4f, h * 0.4f), style = Stroke(s, cap = StrokeCap.Round))
-}
-
 fun DrawScope.iconClose(c: Color) {
     val w = size.width; val h = size.height; val s = sw()
     drawLine(c, Offset(w * 0.2f, h * 0.2f), Offset(w * 0.8f, h * 0.8f), s, StrokeCap.Round)
     drawLine(c, Offset(w * 0.8f, h * 0.2f), Offset(w * 0.2f, h * 0.8f), s, StrokeCap.Round)
 }
-
-@Composable
-fun Dot(color: Color, size: Dp = 8.dp) = Box(Modifier.size(size).background(color, CircleShape))
-
-@Composable
-fun FillBox(content: @Composable () -> Unit) = Box(Modifier.fillMaxSize()) { content() }
 
 /** A V sign. */
 fun DrawScope.iconHand(c: Color) {
@@ -291,15 +382,4 @@ fun DrawScope.iconHand(c: Color) {
     drawLine(c, Offset(w * 0.42f, h * 0.6f), Offset(w * 0.24f, h * 0.1f), s, StrokeCap.Round)
     drawLine(c, Offset(w * 0.58f, h * 0.6f), Offset(w * 0.76f, h * 0.1f), s, StrokeCap.Round)
     drawCircle(c, w * 0.2f, Offset(w * 0.5f, h * 0.72f), style = Stroke(sw()))
-}
-
-fun DrawScope.iconQr(c: Color) {
-    val w = size.width; val s = w * 0.36f; val sw = w * 0.09f
-    listOf(Offset(0f, 0f), Offset(w - s, 0f), Offset(0f, w - s)).forEach { o ->
-        drawRect(c, o + Offset(sw / 2, sw / 2), Size(s - sw, s - sw), style = Stroke(sw))
-        drawRect(c, o + Offset(s * 0.35f, s * 0.35f), Size(s * 0.3f, s * 0.3f))
-    }
-    drawRect(c, Offset(w * 0.62f, w * 0.62f), Size(w * 0.14f, w * 0.14f))
-    drawRect(c, Offset(w * 0.86f, w * 0.86f), Size(w * 0.14f, w * 0.14f))
-    drawRect(c, Offset(w * 0.86f, w * 0.62f), Size(w * 0.14f, w * 0.14f))
 }
