@@ -435,8 +435,11 @@ class CameraEngine(private val context: Context, private val settings: SettingsS
         )
     }
 
+    /** The phone says 51200, but past about 6400 the picture gets darker again (measured on the main lens at 1/125). */
+    private val USABLE_ISO = 6400
+
     private fun manualCaps(iso: Range<Int>?, exp: Range<Long>?, focus: Float?): ManualCaps? =
-        if (iso != null && exp != null) ManualCaps(iso.lower, iso.upper, exp.lower, exp.upper, focus ?: 0f) else null
+        if (iso != null && exp != null) ManualCaps(iso.lower, minOf(iso.upper, USABLE_ISO), exp.lower, exp.upper, focus ?: 0f) else null
 
     // ---------------------------------------------------------------- orientation & optics
 
