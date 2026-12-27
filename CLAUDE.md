@@ -72,7 +72,8 @@ live view says "No Wi-Fi" instead of showing a link that can't work.
 Also in 0.14.1: when a connection try gets no answer, `GimbalLink` searches for the gimbal and connects when it shows up, and says so if it can't be seen. The drop
 in the 0.14.0 check (status 8 after 17 s) was most likely the gimbal being folded or switched off: its status had flag 0x80. The 2M Bluetooth mode isn't the cause (7 min fine on it).
 0.14.2 (not checked on the phone yet): with the phone on its side, the timelapse, pano and Pro panels sit at the left of the picture (`sidePanel`) and the
-live view, tracking and recording labels line up in the top row, so the middle stays clear (the owner asked).
+live view, tracking and recording labels line up in the top row, so the middle stays clear (the owner asked). ISO stops at 6400: above that this phone's picture gets darker again.
+Sideways screens of 0.14.1 looked right on the phone apart from that; the selfie camera, Settings sideways and Pro on the extra lenses are still unchecked.
 Wanted by the owner: the gimbal's red recording light, which DJI Mimo turns on. The command isn't in any public notes; it needs a Bluetooth log of Mimo
 starting a recording, and the owner's OK before any new command is added to `GimbalCmd.check`.
 
