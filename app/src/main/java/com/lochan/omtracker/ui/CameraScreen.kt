@@ -25,6 +25,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -171,14 +172,13 @@ fun CameraScreen(vm: MainViewModel, hasCamera: Boolean, onRequestPermissions: ()
             Joystick(
                 onMove = { x, y -> vm.setJoystick(x, y) },
                 modifier = Modifier.align(if (landscape) Alignment.BottomStart else Alignment.CenterStart)
-                    .padding(start = if (landscape) SIDE_BAND + 12.dp else 16.dp, bottom = if (landscape) 72.dp else 0.dp),
+                    .padding(start = if (!landscape) 16.dp else if (options || ui.showPro) SIDE_BAND + SIDE_PANEL + 24.dp else SIDE_BAND + 12.dp, bottom = if (landscape) 72.dp else 0.dp),
             )
         }
         if (ui.showPro) {
             ProPanel(
                 vm, cam,
-                Modifier.align(if (landscape) Alignment.BottomCenter else Alignment.Center)
-                    .padding(start = 12.dp, end = 12.dp, top = if (landscape) topSafe() + 60.dp else 0.dp, bottom = if (landscape) 68.dp else 0.dp),
+                if (landscape) sidePanel(ui.tracking || ui.adjustFraming) else Modifier.align(Alignment.Center).padding(horizontal = 12.dp),
             )
         }
         if (settings.showTrackerView) TrackerView(vm, Modifier.align(Alignment.BottomEnd).padding(end = if (landscape) SIDE_BAND + 64.dp else 8.dp, bottom = if (landscape) 68.dp else 250.dp))
@@ -410,6 +410,14 @@ private fun DrawScope.drawBox(m: PreviewMapper, b: NRect, c: Color, stroke: Floa
 /** Room beside the picture when the phone is on its side: Track and Tools go left, the shutter right. */
 private val SIDE_BAND = 88.dp
 
+/** Width of the panels that sit at the left of the picture when the phone is on its side, clear of its middle. */
+private val SIDE_PANEL = 320.dp
+
+/** Under the top row, at the left; [chips]: leave room for Move and Centre below. */
+@Composable
+private fun BoxScope.sidePanel(chips: Boolean): Modifier =
+    Modifier.align(Alignment.BottomStart).padding(start = SIDE_BAND + 12.dp, top = topSafe() + 60.dp, bottom = if (chips) 68.dp else 12.dp).width(SIDE_PANEL)
+
 @Composable
 private fun TopBar(
     vm: MainViewModel,
@@ -424,10 +432,30 @@ private fun TopBar(
     onLive: () -> Unit,
 ) {
     val side = if (landscape) SIDE_BAND + 12.dp else 12.dp
+    // Only when there's something to say: tracking state, live view, a crash log.
+    val notes: @Composable () -> Unit = {
+        if (ui.adjustFraming) StatusChip("Drag to where your subject should sit", dot = Accent)
+        else if (ui.tracking) {
+            val (label, dot) = when (target.status) {
+                TrackStatus.TRACKING -> (if (target.follow == FollowMode.COAST) "Following, out of sight" else "Following ${target.label}") to Accent
+                TrackStatus.LOST -> "Holding, looking for it" to Warn
+                TrackStatus.SEARCHING -> "Looking for a subject" to Warn
+                TrackStatus.IDLE -> "Tracking on" to Accent
+            }
+            StatusChip(label, dot = dot)
+        }
+        val live by vm.liveView.state.collectAsStateWithLifecycle()
+        if (live.running) StatusChip(if (live.url == null) "Live view: no Wi-Fi" else if (live.viewers > 0) "Live, ${live.viewers} watching" else "Live view on", dot = if (live.url == null) Warn else if (live.viewers > 0) RecRed else Ok, onClick = onLive, desc = "Live view: show the QR code")
+        if (ui.crashed) StatusChip("Crash log ready", fill = Danger.copy(alpha = 0.85f), onClick = onOpenLab)
+    }
     Column(modifier.fillMaxWidth().padding(top = topSafe()).padding(horizontal = side, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            // The two ends share the room equally, so the middle stays centred and nothing is pushed off the screen.
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Upright, the two ends share the room equally, so the middle stays centred and nothing is pushed off the screen.
+            // On its side, everything but the gear lines up from the left, so the picture stays clear.
+            Row(
+                if (landscape) Modifier.weight(1f).horizontalScroll(rememberScrollState()) else Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 val name = gimbalName(gimbal.link.state)
                 val dot = when (gimbal.link.state) {
                     GimbalLink.State.READY -> Ok
@@ -435,30 +463,21 @@ private fun TopBar(
                     else -> Color(0xFF9CA3AF)
                 }
                 StatusChip(name, dot = dot, onClick = { vm.openSettings(SettingsPage.GIMBAL) }, desc = "Gimbal: $name")
-                if (landscape && !cam.recording) QualityChip(vm, ui, cam, settings)
+                if (landscape) {
+                    if (cam.recording) RecordingPill(cam, vm) else QualityChip(vm, ui, cam, settings)
+                    notes()
+                }
             }
-            if (cam.recording) RecordingPill(cam, vm) else if (!landscape) QualityChip(vm, ui, cam, settings)
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+            if (!landscape) { if (cam.recording) RecordingPill(cam, vm) else QualityChip(vm, ui, cam, settings) }
+            Row(if (landscape) Modifier else Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
                 if (!cam.recording) GlassIconButton("Settings", size = 44.dp, onClick = { vm.openSettings(SettingsPage.MAIN) }) { iconGear(it) }
             }
         }
-        // More lines only when there's something to say: tracking state, live view, an error, a crash log.
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (ui.adjustFraming) StatusChip("Drag to where your subject should sit", dot = Accent)
-            else if (ui.tracking) {
-                val (label, dot) = when (target.status) {
-                    TrackStatus.TRACKING -> (if (target.follow == FollowMode.COAST) "Following, out of sight" else "Following ${target.label}") to Accent
-                    TrackStatus.LOST -> "Holding, looking for it" to Warn
-                    TrackStatus.SEARCHING -> "Looking for a subject" to Warn
-                    TrackStatus.IDLE -> "Tracking on" to Accent
-                }
-                StatusChip(label, dot = dot)
-            }
+            if (!landscape) notes()
             val live by vm.liveView.state.collectAsStateWithLifecycle()
-            if (live.running) StatusChip(if (live.url == null) "Live view: no Wi-Fi" else if (live.viewers > 0) "Live, ${live.viewers} watching" else "Live view on", dot = if (live.url == null) Warn else if (live.viewers > 0) RecRed else Ok, onClick = onLive, desc = "Live view: show the QR code")
             live.error?.let { StatusChip(it, fill = Danger.copy(alpha = 0.85f)) }
             cam.error?.let { StatusChip(it, fill = Danger.copy(alpha = 0.85f)) }
-            if (ui.crashed) StatusChip("Crash log ready", fill = Danger.copy(alpha = 0.85f), onClick = onOpenLab)
         }
     }
 }
@@ -697,7 +716,7 @@ private fun LandscapeControls(
                 ModeStrip(ui, onMode, stretch = false, pad = 9.dp)
             }
         }
-        if (options) ModeOptions(vm, ui.mode, settings, Modifier.align(Alignment.BottomCenter).padding(start = SIDE_BAND, end = SIDE_BAND + 64.dp, top = topSafe() + 60.dp, bottom = 68.dp))
+        if (options) ModeOptions(vm, ui.mode, settings, sidePanel(ui.tracking))
     }
 }
 

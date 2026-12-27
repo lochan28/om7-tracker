@@ -33,7 +33,7 @@ Repo: github.com/lochan28/om7-tracker. CI builds the APK and publishes it to the
 - In the cloud there's no Android SDK: push and let CI compile. Check with `gh run list`. `gh workflow run` is blocked
   (GraphQL); dispatch with `gh api -X POST repos/lochan28/om7-tracker/actions/workflows/<file>/dispatches -f ref=main`.
 - Kotlin needs `-Xskip-metadata-version-check` (LiteRT 2.3). Bump `versionCode`/`versionName` in app/build.gradle.kts
-  per release (now 0.14.1 / 48).
+  per release (now 0.14.2 / 49).
 - Debug logs: Gimbal Lab, "Copy log". The owner pastes them back; read them before guessing.
 
 ## Phone facts
@@ -42,7 +42,7 @@ Repo: github.com/lochan28/om7-tracker. CI builds the APK and publishes it to the
 - EIS is off on purpose (the tracker and gimbal need the raw view). OIS for photos is on; video OIS not explicit.
 - YOLO runs about 15-18 ms on GPU; tracking 25-30 fps. Keep heat low (ThermalPolicy).
 
-## Status (0.14.1)
+## Status (0.14.2)
 Done: joystick framing, all lenses, HEVC, Glass UI, YOLO on GPU, live view + QR + web joystick, drag-to-select
 tracking, track-by-name (Mirage), lifecycle reopen fix, tap-to-focus (focus ring, all lenses).
 Checked on the phone (0.13.0): gallery, photo and video on both cameras, camera switch without the flash (0.10.2), zoom stops, tap-to-focus.
@@ -71,6 +71,8 @@ the old-detector switch. Blue (`Accent`) means on or following; red is only reco
 live view says "No Wi-Fi" instead of showing a link that can't work.
 Also in 0.14.1: when a connection try gets no answer, `GimbalLink` searches for the gimbal and connects when it shows up, and says so if it can't be seen. The drop
 in the 0.14.0 check (status 8 after 17 s) was most likely the gimbal being folded or switched off: its status had flag 0x80. The 2M Bluetooth mode isn't the cause (7 min fine on it).
+0.14.2 (not checked on the phone yet): with the phone on its side, the timelapse, pano and Pro panels sit at the left of the picture (`sidePanel`) and the
+live view, tracking and recording labels line up in the top row, so the middle stays clear (the owner asked).
 Wanted by the owner: the gimbal's red recording light, which DJI Mimo turns on. The command isn't in any public notes; it needs a Bluetooth log of Mimo
 starting a recording, and the owner's OK before any new command is added to `GimbalCmd.check`.
 
